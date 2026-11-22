@@ -42,6 +42,7 @@
 }
 
 .shell-frame__content {
+  position: relative;
   grid-area: 2 / 2;
   min-width: 0;
   min-height: 0;
@@ -52,6 +53,22 @@
 
 .shell-frame:has(> .shell-frame__footer) > .shell-frame__content {
   border-end-start-radius: var(--shell-inset-radius, var(--radius-lg));
+}
+
+.shell-frame__content::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-app-subdivision);
+  border: 1px solid var(--app-boundary-line-color);
+  border-inline-end-width: 0;
+  border-block-end-width: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.shell-frame:has(> .shell-frame__footer) > .shell-frame__content::after {
+  border-block-end-width: 1px;
 }
 
 .shell-frame__footer {
