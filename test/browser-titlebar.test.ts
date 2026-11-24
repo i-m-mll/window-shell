@@ -1,8 +1,5 @@
-import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-
-GlobalRegistrator.register();
-const { installTitleBarDrag } = await import('../browser/titlebar');
+import { installTitleBarDrag } from '../browser/titlebar';
 
 let calls: string[] = [];
 let dispose = () => {};
