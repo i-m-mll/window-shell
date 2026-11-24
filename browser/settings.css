@@ -1,0 +1,170 @@
+/* A settings page: a sticky section list with search, sections, and label/control rows.
+   The page element is its own scroller; `installSettings` drives it. */
+
+.shell-settings {
+  container-type: inline-size;
+  block-size: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: var(--space-4) clamp(var(--space-4), 4vw, 48px) 48px;
+  background: var(--surface-main);
+  color: var(--text-primary);
+}
+
+.shell-settings [hidden] {
+  display: none !important;
+}
+
+.shell-settings__layout {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 640px);
+  gap: 48px;
+  align-items: start;
+  inline-size: min(100%, 864px);
+  margin-inline: auto;
+}
+
+.shell-settings__nav {
+  position: sticky;
+  top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shell-settings__search {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-width: 0;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) 10px;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-lg);
+  background: var(--neutral-alpha-04);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.shell-settings__search:focus-visible,
+.shell-settings__link:focus-visible {
+  outline: 2px solid var(--shell-focus-color, var(--text-primary));
+  outline-offset: 1px;
+}
+
+.shell-settings__link {
+  display: block;
+  inline-size: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: 1.25;
+  text-align: left;
+  text-decoration: none;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.shell-settings__link:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.shell-settings__link:active {
+  background: var(--surface-active);
+}
+
+.shell-settings__link[aria-current] {
+  border-left-color: var(--shell-settings-accent, var(--text-primary));
+  background: var(--neutral-alpha-04);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.shell-settings__content {
+  min-width: 0;
+}
+
+.shell-settings__section {
+  margin: 0 0 36px;
+  scroll-margin-top: var(--space-6);
+}
+
+.shell-settings__section-title {
+  margin: 0 0 14px;
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.shell-settings__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-panel);
+}
+
+.shell-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.shell-settings__row-label {
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+
+.shell-settings__row-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+@container (max-width: 800px) {
+  .shell-settings__layout {
+    display: block;
+  }
+
+  .shell-settings__nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-bottom: var(--space-7);
+  }
+
+  .shell-settings__link {
+    inline-size: auto;
+    padding: 6px var(--space-2);
+    border-left: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 7px;
+  }
+
+  .shell-settings__link[aria-current] {
+    border-bottom-color: var(--shell-settings-accent, var(--text-primary));
+  }
+}
+
+@container (max-width: 700px) {
+  .shell-settings__row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .shell-settings__row-control {
+    flex-wrap: wrap;
+  }
+}
