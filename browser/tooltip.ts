@@ -46,6 +46,10 @@ export function installTooltips(doc: Document = document): () => void {
   };
   const observer = new MutationObserver(() => {
     if (anchor && (!anchor.isConnected || !anchor.dataset.appTip)) hide();
+    else if (anchor && node.isConnected && node.textContent !== anchor.dataset.appTip) {
+      node.textContent = anchor.dataset.appTip!;
+      positionTip(node, anchor, view.innerWidth, view.innerHeight);
+    }
   });
   const enter = (event: Event) => {
     const next = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-app-tip]') : null;
