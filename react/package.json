@@ -4,6 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "exports": {
+    "./indicators": "./indicators.tsx",
     "./palette": "./palette.tsx",
     "./palette.css": "./palette.css"
   },

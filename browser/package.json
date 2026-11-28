@@ -4,8 +4,11 @@
   "private": true,
   "license": "Apache-2.0",
   "exports": {
+    "./activity": "./activity.ts",
     "./commands": "./commands.ts",
+    "./fade": "./fade.ts",
     "./frame.css": "./frame.css",
+    "./indicators.css": "./indicators.css",
     "./layout": "./layout.ts",
     "./separator": "./separator.ts",
     "./settings": "./settings.ts",
