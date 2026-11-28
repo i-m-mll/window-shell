@@ -6,6 +6,8 @@
       "name": "window-shell",
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
+        "react": "19.2.0",
+        "react-dom": "19.2.0",
       },
     },
     "browser": {

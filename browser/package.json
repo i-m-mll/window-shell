@@ -4,14 +4,15 @@
   "private": true,
   "license": "Apache-2.0",
   "exports": {
-    "./tokens.css": "./tokens.css",
+    "./commands": "./commands.ts",
     "./frame.css": "./frame.css",
     "./layout": "./layout.ts",
     "./separator": "./separator.ts",
-    "./settings.css": "./settings.css",
     "./settings": "./settings.ts",
-    "./titlebar.css": "./titlebar.css",
+    "./settings.css": "./settings.css",
     "./titlebar": "./titlebar.ts",
+    "./titlebar.css": "./titlebar.css",
+    "./tokens.css": "./tokens.css",
     "./tooltip": "./tooltip.ts"
   }
 }

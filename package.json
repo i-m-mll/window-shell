@@ -2,11 +2,16 @@
   "name": "window-shell",
   "private": true,
   "license": "Apache-2.0",
-  "workspaces": ["browser", "react"],
+  "workspaces": [
+    "browser",
+    "react"
+  ],
   "scripts": {
     "test": "bun test"
   },
   "devDependencies": {
-    "@happy-dom/global-registrator": "^21.0.4"
+    "@happy-dom/global-registrator": "^21.0.4",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
   }
 }

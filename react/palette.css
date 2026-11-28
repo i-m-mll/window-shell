@@ -1,0 +1,86 @@
+/* The command palette: a modal list over a scrim. Rows follow the shared row metrics. */
+
+.shell-palette {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--scrim);
+  color: inherit;
+}
+
+.shell-palette:not([open]) {
+  display: none;
+}
+
+.shell-palette::backdrop {
+  background: transparent;
+}
+
+.shell-palette__panel {
+  inline-size: min(26rem, 92vw);
+  overflow: hidden;
+  border: 1px solid var(--border-muted);
+  border-radius: var(--radius-lg);
+  background: var(--surface-chrome);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  box-shadow: var(--shadow-lift);
+}
+
+.shell-palette__input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-block-end: 1px solid var(--border-muted);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-md);
+  outline: none;
+}
+
+.shell-palette__list {
+  max-block-size: 55dvh;
+  overflow: auto;
+  padding: 6px;
+  font-size: var(--text-sm);
+}
+
+.shell-palette__empty {
+  padding: var(--space-2);
+  color: var(--text-muted);
+}
+
+.shell-palette__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  block-size: 28px;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+
+.shell-palette__item[aria-selected='true'] {
+  background: var(--surface-hover);
+}
+
+.shell-palette__item[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.shell-palette__shortcut {
+  color: var(--text-muted);
+  font: inherit;
+}
