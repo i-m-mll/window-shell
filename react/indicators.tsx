@@ -16,7 +16,10 @@ export type StatusEntry = { label: string; color: ColorToken } & ({ icon: ReactN
 
 export type StatusTable<State extends string> = Record<State, StatusEntry>;
 
-/** `state` shows the icon and label in a bordered pill; `icon` shows the icon with the label as its hover tip. */
+/**
+ * `state` shows the icon and label in a bordered pill; `icon` shows the icon with the label as its hover tip and
+ * description, and adds nothing to the name of a row or control that contains it.
+ */
 export type StatusDisplay = 'state' | 'icon';
 
 export function StatusIndicator({ entry, display }: { entry: StatusEntry; display: StatusDisplay }) {
@@ -24,7 +27,7 @@ export function StatusIndicator({ entry, display }: { entry: StatusEntry; displa
   const style = { color: `var(${entry.color})` };
   return display === 'state'
     ? <span className="shell-status shell-status--state" style={style}>{mark}<span>{entry.label}</span></span>
-    : <span className="shell-status" style={style} role="img" aria-label={entry.label} {...appTip(entry.label)}>{mark}</span>;
+    : <span className="shell-status" style={style} aria-description={entry.label} {...appTip(entry.label)}>{mark}</span>;
 }
 
 /** Single-line text that fades its trailing edge, and tips its full text, only while it overflows. */
