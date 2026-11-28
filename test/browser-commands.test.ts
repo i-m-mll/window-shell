@@ -115,3 +115,21 @@ test('a disabled command takes its key without running, and a text field keeps i
   expect(runs).toEqual(['palette', 'undo']);
   dispose();
 });
+
+test('a held key runs only a command that repeats, and the other still takes the key', () => {
+  const runs: string[] = [];
+  const commands = [
+    command('next', { shortcut: { key: 'ArrowDown' }, repeats: true }, runs),
+    command('back', { shortcut: { key: '[', primary: true } }, runs),
+  ];
+  const dispose = installShortcuts(document, { commands: () => commands, platform: 'mac' });
+  for (const repeat of [false, true, true]) {
+    document.body.dispatchEvent(key({ key: 'ArrowDown', code: 'ArrowDown', repeat }));
+  }
+  const held = key({ key: '[', code: 'BracketLeft', metaKey: true, repeat: true });
+  document.body.dispatchEvent(key({ key: '[', code: 'BracketLeft', metaKey: true }));
+  document.body.dispatchEvent(held);
+  expect(runs).toEqual(['next', 'next', 'next', 'back']);
+  expect(held.defaultPrevented).toBe(true);
+  dispose();
+});

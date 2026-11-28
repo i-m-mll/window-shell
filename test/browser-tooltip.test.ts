@@ -19,3 +19,15 @@ test('a shown tip follows its anchor when the anchor changes its tip', async () 
   expect(tip()).toBeNull();
   dispose();
 });
+
+test('a tip for a control in an open modal dialog is shown inside that dialog, above the page', async () => {
+  document.body.innerHTML = '<dialog id="modal"><button id="anchor" data-app-tip="Back · No earlier page">Back</button></dialog>';
+  const modal = document.getElementById('modal') as HTMLDialogElement;
+  modal.showModal();
+  const dispose = installTooltips(document);
+  document.getElementById('anchor')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  await settle(200);
+  expect(document.getElementById('app-hover-tip')?.parentElement).toBe(modal);
+  dispose();
+  modal.close();
+});
