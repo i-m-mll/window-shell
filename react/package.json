@@ -3,8 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
-  "exports": {},
+  "exports": {
+    "./indicators": "./indicators.tsx"
+  },
   "dependencies": {
+    "@window-shell/browser": "workspace:*",
     "cmdk": "1.1.1"
   },
   "peerDependencies": {
