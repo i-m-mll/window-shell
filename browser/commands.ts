@@ -31,6 +31,8 @@ export type Command<Id extends string = string, Context extends string = string>
   readonly context?: Context;
   /** The default shortcut, before the user's overrides. */
   readonly shortcut?: Shortcut;
+  /** Whether holding its shortcut runs it again on each key repeat, as moving through a list does. */
+  readonly repeats?: true;
   run(): void;
 } & (
   | { readonly enabled: true; readonly reason?: never }
@@ -200,7 +202,8 @@ export interface ShortcutOptions<C extends Command> {
 
 /**
  * The window's one keydown dispatcher. The first command whose shortcut matches and that applies takes the key, and
- * runs if it is enabled; a focused text field keeps its text-editing chords. Returns a function that removes it.
+ * runs if it is enabled, once per press unless it repeats; a focused text field keeps its text-editing chords. Returns
+ * a function that removes it.
  */
 export function installShortcuts<C extends Command>(target: EventTarget, options: ShortcutOptions<C>): () => void {
   const {
@@ -208,14 +211,14 @@ export function installShortcuts<C extends Command>(target: EventTarget, options
     platform = currentPlatform(),
   } = options;
   const listener = (event: Event) => {
-    if (!(event instanceof KeyboardEvent) || handled(event) || event.isComposing || event.repeat) return;
+    if (!(event instanceof KeyboardEvent) || handled(event) || event.isComposing) return;
     const editable = isEditable(event.target);
     const command = withOverrides(options.commands(), overrides()).find(command =>
       matchesShortcut(event, command.shortcut, platform) && !(editable && editsText(command.shortcut!)) &&
       applies(command, event));
     if (!command) return;
     event.preventDefault();
-    if (command.enabled) command.run();
+    if (command.enabled && (command.repeats || !event.repeat)) command.run();
   };
   target.addEventListener('keydown', listener);
   return () => target.removeEventListener('keydown', listener);
