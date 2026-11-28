@@ -6,6 +6,8 @@
       "name": "window-shell",
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
+        "react": "19.2.0",
+        "react-dom": "19.2.0",
       },
     },
     "browser": {
@@ -16,6 +18,7 @@
       "name": "@window-shell/react",
       "version": "0.1.0",
       "dependencies": {
+        "@window-shell/browser": "workspace:*",
         "cmdk": "1.1.1",
       },
       "devDependencies": {
