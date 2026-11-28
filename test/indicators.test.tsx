@@ -53,7 +53,27 @@ test('a running entry shows the activity indicator in place of an icon', async (
     expect(host.querySelector('.shell-activity')).toBeNull();
     expect(host.querySelector('[data-testid="done-icon"]')).not.toBeNull();
   }
-  await act(() => root.render(<StatusIndicator entry={STATES.running} display="icon" />));
-  expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Running');
+  act(() => root.unmount());
+});
+
+/** What an enclosing control's accessible name gathers from its content: text, and the names of named descendants. */
+function contentName(node: Element): string {
+  if (node.getAttribute('aria-hidden') === 'true') return '';
+  const label = node.getAttribute('aria-label');
+  if (label !== null) return label;
+  return [...node.childNodes].map(child => child.nodeType === 3 ? child.textContent ?? ''
+    : child instanceof Element ? contentName(child) : '').join('');
+}
+
+test('an icon-form status describes itself without adding to the name of the row that contains it', async () => {
+  document.body.innerHTML = '<div id="host"></div>';
+  const root = createRoot(document.getElementById('host')!);
+  for (const entry of [STATES.running, STATES.done]) {
+    await act(() => root.render(<button type="button"><StatusIndicator entry={entry} display="icon" />Fix the rail</button>));
+    const indicator = document.querySelector('.shell-status')!;
+    expect(contentName(document.querySelector('button')!)).toBe('Fix the rail');
+    expect(indicator.getAttribute('aria-description')).toBe(entry.label);
+    expect(indicator.getAttribute('data-app-tip')).toBe(entry.label);
+  }
   act(() => root.unmount());
 });
