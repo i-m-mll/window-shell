@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ElementType, type ReactNode } from 'react';
-import { installFade } from '@window-shell/browser/fade';
-import { appTip } from '@window-shell/browser/tooltip';
+import { installFade } from '../browser/fade';
+import { appTip } from '../browser/tooltip';
 
 /** The activity indicator in a 1em box; its form follows the root's `data-activity-form`. */
 export function ActivityIndicator({ label }: { label?: string }) {

@@ -18,7 +18,6 @@
       "name": "@window-shell/react",
       "version": "0.1.0",
       "dependencies": {
-        "@window-shell/browser": "workspace:*",
         "cmdk": "1.1.1",
       },
       "devDependencies": {
