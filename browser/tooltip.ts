@@ -63,7 +63,7 @@ export function installTooltips(doc: Document = document): () => void {
         return;
       }
       node.textContent = next.dataset.appTip;
-      doc.body.append(node);
+      (next.closest('dialog[open]') ?? doc.body).append(node);
       positionTip(node, next, view.innerWidth, view.innerHeight);
       next.setAttribute('aria-describedby', [...new Set([...descriptionIds(next), TOOLTIP_ID])].join(' '));
       observer.observe(doc.body, { childList: true, subtree: true });
