@@ -30,6 +30,7 @@
   --radius-md: 6px;
   --radius-lg: 10px;
   --radius-panel: 12px;
+  --shell-inset-radius: 18px;
   --neutral-alpha-01: rgba(255, 255, 255, 0.01);
   --neutral-alpha-02: rgba(255, 255, 255, 0.02);
   --neutral-alpha-025: rgba(255, 255, 255, 0.025);
