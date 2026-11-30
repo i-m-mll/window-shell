@@ -110,6 +110,8 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
     const target = event.target instanceof Element ? event.target : null;
     const next = target ? tipFor(target) : undefined;
     if (next && next.anchor === anchor && JSON.stringify(content(next)) === entered) return;
+    // A control that takes focus under the pointer, such as a menu item, keeps the tip of the label inside it.
+    if (!next && event.type === 'focusin' && target && anchor && target.contains(anchor)) return;
     hide();
     if (!target || !next) return;
     entered = JSON.stringify(content(next));
