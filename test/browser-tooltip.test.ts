@@ -74,10 +74,12 @@ test('a label inside a named control adds its help to the control\'s tip, and on
 });
 
 test('a control focused under the pointer keeps the tip of the label inside it', async () => {
-  document.body.innerHTML = '<div role="menuitem" id="item" tabindex="-1"><span id="label" data-app-help="bodies">Bodies</span></div>';
+  document.body.innerHTML = '<div role="menu" id="menu" tabindex="-1"><div role="menuitem" id="item" tabindex="-1"><span id="label" data-app-help="bodies">Bodies</span></div></div>';
   const dispose = installTooltips(document, { help: id => id === 'bodies' ? 'Rigid segments.' : undefined });
+  const item = document.getElementById('item')!;
   document.getElementById('label')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-  document.getElementById('item')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+  document.getElementById('menu')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: item }));
+  item.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
   await settle(200);
   expect(document.getElementById('app-hover-tip')?.textContent).toBe('Rigid segments.');
   dispose();

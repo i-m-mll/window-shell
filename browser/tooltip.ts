@@ -131,8 +131,11 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
       observer.observe(shownAnchor, { attributes: true, subtree: true, attributeFilter: ['data-app-tip', 'data-app-help'] });
     }, DELAY_MS);
   };
+  const related = (node: EventTarget | null) => node instanceof Node && !!anchor && (anchor.contains(node) || node.contains(anchor));
   const leave = (event: PointerEvent | FocusEvent) => {
-    if (!(event.relatedTarget instanceof Node) || !anchor?.contains(event.relatedTarget)) hide();
+    if (event.type === 'focusout') {
+      if (related(event.target) && !related(event.relatedTarget)) hide();
+    } else if (!(event.relatedTarget instanceof Node) || !anchor?.contains(event.relatedTarget)) hide();
   };
   const dismiss = { ...listener, capture: true };
   doc.addEventListener('pointerover', enter, listener);
