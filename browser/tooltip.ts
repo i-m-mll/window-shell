@@ -16,6 +16,8 @@ export interface TooltipOptions {
   help?: (id: string) => string | undefined;
 }
 
+type TipElement = HTMLElement | SVGElement;
+
 interface TipContent {
   name?: string;
   help?: string;
@@ -23,10 +25,10 @@ interface TipContent {
 
 interface Tip extends TipContent {
   /** The element the tip is drawn beside: the nearest named one, else the one whose help it shows. */
-  anchor: HTMLElement;
+  anchor: TipElement;
 }
 
-function positionTip(node: HTMLElement, anchor: HTMLElement, width: number, height: number): void {
+function positionTip(node: HTMLElement, anchor: TipElement, width: number, height: number): void {
   const target = anchor.getBoundingClientRect();
   const bounds = node.getBoundingClientRect();
   const right = anchor.dataset.appTipPlacement === 'right';
@@ -49,7 +51,7 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
   node.className = 'app-hover-tip';
   node.setAttribute('role', 'tooltip');
   let pending: number | undefined;
-  let anchor: HTMLElement | null = null;
+  let anchor: TipElement | null = null;
   let source: Element | null = null;
   let entered = '';
   let shown = '';
@@ -59,10 +61,10 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
    * element inside it (or of the nearest at all, when none is named) whose id has help.
    */
   const tipFor = (target: Element): Tip | undefined => {
-    let named: HTMLElement | undefined;
-    let helped: { element: HTMLElement; text: string } | undefined;
+    let named: TipElement | undefined;
+    let helped: { element: TipElement; text: string } | undefined;
     for (let element: Element | null = target; element; element = element.parentElement) {
-      if (!(element instanceof HTMLElement)) continue;
+      if (!(element instanceof HTMLElement || element instanceof SVGElement)) continue;
       const id = element.dataset.appHelp;
       const text = id ? help?.(id) : undefined;
       if (!helped && text) helped = { element, text };
@@ -75,7 +77,7 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
     return { anchor: (named ?? helped?.element)!, name: named?.dataset.appTip, help: helped?.text };
   };
   const content = ({ name, help }: Tip): TipContent => ({ name, help });
-  const render = (element: HTMLElement, tip: TipContent) => {
+  const render = (element: TipElement, tip: TipContent) => {
     shown = JSON.stringify(tip);
     node.replaceChildren(...[
       tip.name !== undefined && Object.assign(doc.createElement('div'), { className: 'app-hover-tip__name', textContent: tip.name }),
@@ -84,7 +86,7 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
     positionTip(node, element, view.innerWidth, view.innerHeight);
   };
 
-  const descriptionIds = (element: HTMLElement) =>
+  const descriptionIds = (element: TipElement) =>
     (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
   const hide = () => {
     view.clearTimeout(pending);

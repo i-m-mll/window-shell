@@ -84,3 +84,14 @@ test('a control focused under the pointer keeps the tip of the label inside it',
   expect(document.getElementById('app-hover-tip')?.textContent).toBe('Rigid segments.');
   dispose();
 });
+
+test('an SVG element shows its tip', async () => {
+  document.body.innerHTML = '<svg><rect id="mark" data-app-tip="Loss 0.25"></rect></svg>';
+  const dispose = installTooltips(document);
+  const mark = document.getElementById('mark')!;
+  expect(mark).toBeInstanceOf(SVGElement);
+  mark.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  await settle(200);
+  expect(document.getElementById('app-hover-tip')?.textContent).toBe('Loss 0.25');
+  dispose();
+});
