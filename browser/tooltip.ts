@@ -21,6 +21,11 @@ interface TipContent {
   help?: string;
 }
 
+interface Tip extends TipContent {
+  /** The element the tip is drawn beside: the nearest named one, else the one whose help it shows. */
+  anchor: HTMLElement;
+}
+
 function positionTip(node: HTMLElement, anchor: HTMLElement, width: number, height: number): void {
   const target = anchor.getBoundingClientRect();
   const bounds = node.getBoundingClientRect();
@@ -34,7 +39,6 @@ function positionTip(node: HTMLElement, anchor: HTMLElement, width: number, heig
   node.style.top = `${Math.max(gap, Math.min(top, height - bounds.height - gap))}px`;
 }
 
-const ANCHOR = '[data-app-tip], [data-app-help]';
 
 export function installTooltips(doc: Document = document, { help }: TooltipOptions = {}): () => void {
   const view = doc.defaultView!;
@@ -46,12 +50,31 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
   node.setAttribute('role', 'tooltip');
   let pending: number | undefined;
   let anchor: HTMLElement | null = null;
+  let source: Element | null = null;
+  let entered = '';
   let shown = '';
 
-  const content = (element: HTMLElement): TipContent => {
-    const id = element.dataset.appHelp;
-    return { name: element.dataset.appTip || undefined, help: (id && help?.(id)) || undefined };
+  /**
+   * The tip for a pointer or focus on `target`: the name of the nearest named element, with the help of the nearest
+   * element inside it (or of the nearest at all, when none is named) whose id has help.
+   */
+  const tipFor = (target: Element): Tip | undefined => {
+    let named: HTMLElement | undefined;
+    let helped: { element: HTMLElement; text: string } | undefined;
+    for (let element: Element | null = target; element; element = element.parentElement) {
+      if (!(element instanceof HTMLElement)) continue;
+      const id = element.dataset.appHelp;
+      const text = id ? help?.(id) : undefined;
+      if (!helped && text) helped = { element, text };
+      if (element.dataset.appTip) {
+        named = element;
+        break;
+      }
+    }
+    if (!named && !helped) return undefined;
+    return { anchor: (named ?? helped?.element)!, name: named?.dataset.appTip, help: helped?.text };
   };
+  const content = ({ name, help }: Tip): TipContent => ({ name, help });
   const render = (element: HTMLElement, tip: TipContent) => {
     shown = JSON.stringify(tip);
     node.replaceChildren(...[
@@ -60,7 +83,6 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
     ].filter((part): part is HTMLDivElement => part !== false));
     positionTip(node, element, view.innerWidth, view.innerHeight);
   };
-  const empty = (tip: TipContent) => tip.name === undefined && tip.help === undefined;
 
   const descriptionIds = (element: HTMLElement) =>
     (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
@@ -75,30 +97,36 @@ export function installTooltips(doc: Document = document, { help }: TooltipOptio
     }
     node.remove();
     anchor = null;
+    source = null;
+    entered = '';
   };
   const observer = new MutationObserver(() => {
-    if (!anchor) return;
-    const tip = content(anchor);
-    if (!anchor.isConnected || empty(tip)) hide();
-    else if (node.isConnected && JSON.stringify(tip) !== shown) render(anchor, tip);
+    if (!anchor || !source) return;
+    const tip = source.isConnected ? tipFor(source) : undefined;
+    if (!tip || tip.anchor !== anchor) hide();
+    else if (node.isConnected && JSON.stringify(content(tip)) !== shown) render(anchor, content(tip));
   });
   const enter = (event: Event) => {
-    const next = event.target instanceof Element ? event.target.closest<HTMLElement>(ANCHOR) : null;
-    if (next === anchor) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const next = target ? tipFor(target) : undefined;
+    if (next && next.anchor === anchor && JSON.stringify(content(next)) === entered) return;
     hide();
-    if (!next || empty(content(next))) return;
-    anchor = next;
+    if (!target || !next) return;
+    entered = JSON.stringify(content(next));
+    anchor = next.anchor;
+    source = target;
+    const shownAnchor = next.anchor;
     pending = view.setTimeout(() => {
-      const tip = content(next);
-      if (!next.isConnected || empty(tip)) {
+      const tip = target.isConnected ? tipFor(target) : undefined;
+      if (!tip || tip.anchor !== shownAnchor) {
         hide();
         return;
       }
-      (next.closest('dialog[open]') ?? doc.body).append(node);
-      render(next, tip);
-      next.setAttribute('aria-describedby', [...new Set([...descriptionIds(next), TOOLTIP_ID])].join(' '));
+      (shownAnchor.closest('dialog[open]') ?? doc.body).append(node);
+      render(shownAnchor, content(tip));
+      shownAnchor.setAttribute('aria-describedby', [...new Set([...descriptionIds(shownAnchor), TOOLTIP_ID])].join(' '));
       observer.observe(doc.body, { childList: true, subtree: true });
-      observer.observe(next, { attributes: true, attributeFilter: ['data-app-tip', 'data-app-help'] });
+      observer.observe(shownAnchor, { attributes: true, subtree: true, attributeFilter: ['data-app-tip', 'data-app-help'] });
     }, DELAY_MS);
   };
   const leave = (event: PointerEvent | FocusEvent) => {

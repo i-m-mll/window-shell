@@ -54,3 +54,21 @@ test('a tip shows the help its lookup holds when it is shown, below the name, an
   expect(tip()?.textContent).toBe('Run');
   dispose();
 });
+
+test('a label inside a named control adds its help to the control\'s tip, and one without help leaves the tip as it is', async () => {
+  document.body.innerHTML = '<button id="control" data-app-tip="Size · ⌘S"><span id="label" data-app-help="size">Size</span><span id="bare" data-app-help="other">Other</span></button>';
+  const help = new Map([['size', 'How large the text is drawn.']]);
+  const dispose = installTooltips(document, { help: id => help.get(id) });
+  const tip = () => document.getElementById('app-hover-tip');
+  const hover = async (id: string) => {
+    document.body.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    document.getElementById(id)!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    await settle(200);
+  };
+  await hover('label');
+  expect([...tip()!.children].map(part => part.textContent)).toEqual(['Size · ⌘S', 'How large the text is drawn.']);
+  expect(document.getElementById('control')!.getAttribute('aria-describedby')).toBe('app-hover-tip');
+  await hover('bare');
+  expect(tip()?.textContent).toBe('Size · ⌘S');
+  dispose();
+});
