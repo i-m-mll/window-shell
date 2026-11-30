@@ -6,6 +6,21 @@ export function appTip(label: string | undefined, placement: 'bottom' | 'right' 
   return { 'data-app-tip': label, 'data-app-tip-placement': placement };
 }
 
+/** Mark an element with the id of its help text, which the tip shows below its name. */
+export function appHelp(id: string | undefined) {
+  return { 'data-app-help': id };
+}
+
+export interface TooltipOptions {
+  /** The help text of a help id, read each time a tip is shown; nothing for no help line. */
+  help?: (id: string) => string | undefined;
+}
+
+interface TipContent {
+  name?: string;
+  help?: string;
+}
+
 function positionTip(node: HTMLElement, anchor: HTMLElement, width: number, height: number): void {
   const target = anchor.getBoundingClientRect();
   const bounds = node.getBoundingClientRect();
@@ -19,7 +34,9 @@ function positionTip(node: HTMLElement, anchor: HTMLElement, width: number, heig
   node.style.top = `${Math.max(gap, Math.min(top, height - bounds.height - gap))}px`;
 }
 
-export function installTooltips(doc: Document = document): () => void {
+const ANCHOR = '[data-app-tip], [data-app-help]';
+
+export function installTooltips(doc: Document = document, { help }: TooltipOptions = {}): () => void {
   const view = doc.defaultView!;
   const controller = new AbortController();
   const listener = { signal: controller.signal };
@@ -29,6 +46,21 @@ export function installTooltips(doc: Document = document): () => void {
   node.setAttribute('role', 'tooltip');
   let pending: number | undefined;
   let anchor: HTMLElement | null = null;
+  let shown = '';
+
+  const content = (element: HTMLElement): TipContent => {
+    const id = element.dataset.appHelp;
+    return { name: element.dataset.appTip || undefined, help: (id && help?.(id)) || undefined };
+  };
+  const render = (element: HTMLElement, tip: TipContent) => {
+    shown = JSON.stringify(tip);
+    node.replaceChildren(...[
+      tip.name !== undefined && Object.assign(doc.createElement('div'), { className: 'app-hover-tip__name', textContent: tip.name }),
+      tip.help !== undefined && Object.assign(doc.createElement('div'), { className: 'app-hover-tip__help', textContent: tip.help }),
+    ].filter((part): part is HTMLDivElement => part !== false));
+    positionTip(node, element, view.innerWidth, view.innerHeight);
+  };
+  const empty = (tip: TipContent) => tip.name === undefined && tip.help === undefined;
 
   const descriptionIds = (element: HTMLElement) =>
     (element.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean);
@@ -45,29 +77,28 @@ export function installTooltips(doc: Document = document): () => void {
     anchor = null;
   };
   const observer = new MutationObserver(() => {
-    if (anchor && (!anchor.isConnected || !anchor.dataset.appTip)) hide();
-    else if (anchor && node.isConnected && node.textContent !== anchor.dataset.appTip) {
-      node.textContent = anchor.dataset.appTip!;
-      positionTip(node, anchor, view.innerWidth, view.innerHeight);
-    }
+    if (!anchor) return;
+    const tip = content(anchor);
+    if (!anchor.isConnected || empty(tip)) hide();
+    else if (node.isConnected && JSON.stringify(tip) !== shown) render(anchor, tip);
   });
   const enter = (event: Event) => {
-    const next = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-app-tip]') : null;
+    const next = event.target instanceof Element ? event.target.closest<HTMLElement>(ANCHOR) : null;
     if (next === anchor) return;
     hide();
-    if (!next?.dataset.appTip) return;
+    if (!next || empty(content(next))) return;
     anchor = next;
     pending = view.setTimeout(() => {
-      if (!next.isConnected || !next.dataset.appTip) {
+      const tip = content(next);
+      if (!next.isConnected || empty(tip)) {
         hide();
         return;
       }
-      node.textContent = next.dataset.appTip;
       (next.closest('dialog[open]') ?? doc.body).append(node);
-      positionTip(node, next, view.innerWidth, view.innerHeight);
+      render(next, tip);
       next.setAttribute('aria-describedby', [...new Set([...descriptionIds(next), TOOLTIP_ID])].join(' '));
       observer.observe(doc.body, { childList: true, subtree: true });
-      observer.observe(next, { attributes: true, attributeFilter: ['data-app-tip'] });
+      observer.observe(next, { attributes: true, attributeFilter: ['data-app-tip', 'data-app-help'] });
     }, DELAY_MS);
   };
   const leave = (event: PointerEvent | FocusEvent) => {

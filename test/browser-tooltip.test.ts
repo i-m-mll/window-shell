@@ -31,3 +31,26 @@ test('a tip for a control in an open modal dialog is shown inside that dialog, a
   dispose();
   modal.close();
 });
+
+test('a tip shows the help its lookup holds when it is shown, below the name, and nothing for an id without help', async () => {
+  document.body.innerHTML = '<button id="named" data-app-tip="Run" data-app-help="run">Run</button><span id="label" data-app-help="gain">Gain</span>';
+  const help = new Map([['run', 'Start the step.']]);
+  const dispose = installTooltips(document, { help: id => help.get(id) });
+  const tip = () => document.getElementById('app-hover-tip');
+  const hover = async (id: string) => {
+    document.body.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    document.getElementById(id)!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+    await settle(200);
+  };
+  await hover('named');
+  expect([...tip()!.children].map(part => part.textContent)).toEqual(['Run', 'Start the step.']);
+  await hover('label');
+  expect(tip()).toBeNull();
+  help.set('gain', 'Multiplies the input.');
+  await hover('label');
+  expect(tip()?.textContent).toBe('Multiplies the input.');
+  help.clear();
+  await hover('named');
+  expect(tip()?.textContent).toBe('Run');
+  dispose();
+});

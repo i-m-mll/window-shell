@@ -115,3 +115,12 @@
   line-height: 1.2;
   pointer-events: none;
 }
+
+.app-hover-tip__help {
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.app-hover-tip__name + .app-hover-tip__help {
+  margin-top: 3px;
+}
