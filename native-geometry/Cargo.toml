@@ -25,6 +25,11 @@ required-features = ["appkit"]
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSGraphics"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSTimer"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSTimer", "NSURL"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWebViewConfiguration"] }
 serde_json = "1"
+
+[[test]]
+name = "controls_stay_placed"
+harness = false
+required-features = ["appkit"]

@@ -13,7 +13,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSApplicationDidHideNotification, NSRunningApplication, NSView, NSWindow, NSWindowButton,
+    NSApplicationDidHideNotification, NSButton, NSRunningApplication, NSView,
+    NSViewFrameDidChangeNotification, NSWindow, NSWindowButton,
     NSWindowDidChangeBackingPropertiesNotification, NSWindowDidEnterFullScreenNotification,
     NSWindowDidExitFullScreenNotification, NSWindowDidResizeNotification,
     NSWindowDidUpdateNotification, NSWindowStyleMask, NSWorkspaceOpenConfiguration,
@@ -170,21 +171,27 @@ pub fn place_controls(
 }
 
 type Report = dyn Fn(Result<WindowControls, PlacementError>);
+type Token = Retained<ProtocolObject<dyn NSObjectProtocol>>;
 
 struct Placer {
     native: Retained<NSWindow>,
     webview: Retained<WKWebView>,
     report: Box<Report>,
+    center: Retained<NSNotificationCenter>,
+    main: MainThreadMarker,
     placing: Cell<bool>,
     last: RefCell<Option<Result<WindowControls, PlacementError>>>,
+    /// The standard buttons whose frames are observed, with their observations.
+    watched: RefCell<Vec<(Retained<NSButton>, Token)>>,
 }
 
 impl Placer {
-    fn place(&self) {
+    fn place(self: &Rc<Self>) {
         if self.placing.replace(true) {
             return;
         }
         let outcome = place_controls(&self.native, &self.webview);
+        self.watch();
         self.placing.set(false);
         let changed = match (&*self.last.borrow(), &outcome) {
             (Some(Ok(previous)), Ok(current)) => previous != current,
@@ -196,13 +203,60 @@ impl Placer {
             (self.report)(outcome);
         }
     }
+
+    /// Asks AppKit to update the window when it finishes its current pass, which sends the update notification that
+    /// places the controls after the title bar's layout. A placement made during that layout is overridden by it.
+    fn place_after_layout(&self) {
+        if !self.placing.get() {
+            NSApplication::sharedApplication(self.main).setWindowsNeedUpdate(true);
+        }
+    }
+
+    /// Places the controls again whenever AppKit moves a button. AppKit lays out the title bar, putting the buttons
+    /// back at its own positions, whenever its contents change (a title, a represented file), including outside any
+    /// event, when no window notification follows until the next one.
+    fn watch(self: &Rc<Self>) {
+        let current: Vec<_> = BUTTONS
+            .into_iter()
+            .filter_map(|kind| self.native.standardWindowButton(kind))
+            .collect();
+        let mut watched = self.watched.borrow_mut();
+        if watched.len() == current.len()
+            && watched
+                .iter()
+                .zip(&current)
+                .all(|((button, _), now)| Retained::as_ptr(button) == Retained::as_ptr(now))
+        {
+            return;
+        }
+        for (_, token) in watched.drain(..) {
+            unsafe { self.center.removeObserver(token.as_ref()) };
+        }
+        for button in current {
+            button.setPostsFrameChangedNotifications(true);
+            let placer = Rc::downgrade(self);
+            let callback = RcBlock::new(move |_: NonNull<NSNotification>| {
+                if let Some(placer) = placer.upgrade() {
+                    placer.place_after_layout();
+                }
+            });
+            let token = unsafe {
+                self.center.addObserverForName_object_queue_usingBlock(
+                    Some(NSViewFrameDidChangeNotification),
+                    Some(&button),
+                    None,
+                    &callback,
+                )
+            };
+            watched.push((button, token));
+        }
+    }
 }
 
 /// Keeps a window's controls placed for as long as it lives; dropping it stops the observation.
 pub struct ControlsObserver {
     placer: Rc<Placer>,
-    center: Retained<NSNotificationCenter>,
-    tokens: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    tokens: Vec<Token>,
 }
 
 impl ControlsObserver {
@@ -218,18 +272,24 @@ impl ControlsObserver {
 
 impl Drop for ControlsObserver {
     fn drop(&mut self) {
-        for token in &self.tokens {
-            unsafe { self.center.removeObserver(token.as_ref()) };
+        let watched = self.placer.watched.take();
+        for token in self
+            .tokens
+            .iter()
+            .chain(watched.iter().map(|(_, token)| token))
+        {
+            unsafe { self.placer.center.removeObserver(token.as_ref()) };
         }
     }
 }
 
-/// Places the controls now and again whenever the window updates, resizes, changes scale, or enters or leaves fullscreen.
+/// Places the controls now and again whenever the window updates, resizes, changes scale, or enters or leaves fullscreen,
+/// and whenever AppKit moves a button.
 ///
 /// `report` receives the first outcome and every change of outcome after it: a new `WindowControls`, or the first
 /// failure after a success. It runs on the main thread, inside the AppKit notification that caused it.
 pub fn observe_controls(
-    _main: MainThreadMarker,
+    main: MainThreadMarker,
     native: &NSWindow,
     webview: &WKWebView,
     report: impl Fn(Result<WindowControls, PlacementError>) + 'static,
@@ -238,11 +298,14 @@ pub fn observe_controls(
         native: native.retain(),
         webview: webview.retain(),
         report: Box::new(report),
+        center: NSNotificationCenter::defaultCenter(),
+        main,
         placing: Cell::new(false),
         last: RefCell::new(None),
+        watched: RefCell::default(),
     });
     placer.place();
-    let center = NSNotificationCenter::defaultCenter();
+    let center = placer.center.clone();
     let tokens = unsafe {
         [
             NSWindowDidUpdateNotification,
@@ -266,9 +329,5 @@ pub fn observe_controls(
         }
     })
     .collect();
-    ControlsObserver {
-        placer,
-        center,
-        tokens,
-    }
+    ControlsObserver { placer, tokens }
 }
