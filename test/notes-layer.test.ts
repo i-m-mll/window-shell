@@ -213,6 +213,26 @@ for (const [name, engine] of engines) {
       await close();
     }, 30_000);
 
+    test('a gone element\'s pin is not drawn on another element that only shares its text', async () => {
+      await open();
+      await page.evaluate(() => {
+        const item = Object.assign(document.createElement('div'), { id: 'gone', className: 'palette-item', textContent: 'New Step' });
+        item.setAttribute('role', 'option');
+        item.setAttribute('data-value', 'newStep');
+        document.querySelector('main')!.append(item);
+      });
+      await activate(page);
+      await noteOn(page, '#gone', 'palette item');
+      expect(await pinIsOn(page, 1, '#gone')).toBe(true);
+      await page.evaluate(() => {
+        document.getElementById('gone')!.remove();
+        document.querySelector('section')!.prepend(Object.assign(document.createElement('div'), { textContent: 'New Step' }));
+      });
+      await frames(page, 3);
+      expect(await pin(page, 1).isVisible()).toBe(false);
+      await close();
+    }, 30_000);
+
     test('an element shown only while the pointer is over its parent can be annotated', async () => {
       await open();
       await activate(page);
@@ -238,6 +258,28 @@ for (const [name, engine] of engines) {
       await activeIs(page, false);
       expect(await page.evaluate(() => (document.getElementById('modal') as HTMLDialogElement).open)).toBe(true);
       expect(await page.evaluate((from) => window.pageEvents.slice(from), before)).toEqual([]);
+      await close();
+    }, 30_000);
+
+    test('a pin or a list row pressed while the notes are read again still opens its note', async () => {
+      await open();
+      await activate(page);
+      await noteOn(page, '#node', 'on node');
+      /** Presses `target`, has the host send the notes again while the button is down, then releases it. */
+      const pressAcrossRead = async (target: ReturnType<typeof pin>) => {
+        const at = (await target.boundingBox())!;
+        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+        await page.mouse.down();
+        await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'demo-notes' })));
+        await frames(page, 2);
+        await page.mouse.up();
+      };
+      await pressAcrossRead(pin(page, 1));
+      await fieldHolds(page, 'on node');
+      await field(page).press('Escape');
+      await page.click(`${LAYER} .list-control`);
+      await pressAcrossRead(page.locator(`${LAYER} .panel .choose`, { hasText: 'on node' }));
+      await fieldHolds(page, 'on node');
       await close();
     }, 30_000);
 

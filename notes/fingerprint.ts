@@ -64,7 +64,7 @@ function score(print: Fingerprint, element: Element): number {
   for (const [name, value] of Object.entries(print.attributes)) {
     const current = element.getAttribute(name);
     if (current === value) total += name.startsWith('data-') ? 6 : 3;
-    else if (current !== null) total -= 2;
+    else total -= 2;
   }
   if (print.classes.length) {
     const shared = print.classes.filter((name) => element.classList.contains(name)).length;
