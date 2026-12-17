@@ -1,6 +1,6 @@
 /**
- * Keeps a notes layer above everything the page draws. The layer's host is a manual popover, so it is in the top layer,
- * above any z-index. A modal dialog makes everything outside itself inert, so while the page has one open the host
+ * Keeps a notes layer, or a launcher a host draws for one, above everything the page draws. The host element is a
+ * manual popover, so it is in the top layer, above any z-index. A modal dialog makes everything outside itself inert, so while the page has one open the host
  * lives inside the newest one. A page element that enters the top layer after the host (a popover, a dialog, a
  * fullscreen element) is answered by showing the host again, which puts it last.
  *

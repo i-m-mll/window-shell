@@ -8,6 +8,7 @@
     "./note": "./note.ts",
     "./host": "./host.ts",
     "./shield": "./shield.ts",
-    "./memory": "./memory.ts"
+    "./memory": "./memory.ts",
+    "./top-layer": "./topLayer.ts"
   }
 }
