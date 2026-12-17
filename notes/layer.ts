@@ -1,14 +1,19 @@
-import { fingerprint, resolve } from './fingerprint';
+import { containerOf, fingerprint, resolve } from './fingerprint';
 import { shieldOf } from './shield';
 import { createNotesStore, RETRY_DELAYS, type RetryDelays, type StoreNote } from './store';
 import { css } from './style';
 import { keepOnTop } from './topLayer';
-import type { Destination, Fingerprint, NoteId, NotesPorts, PortError, Region } from './types';
+import { REGION_DECIMALS, type Destination, type Fingerprint, type NoteId, type NotesPorts, type PortError, type Region } from './types';
 
 /**
  * The notes layer: a rail of controls at the host's launcher, a highlight on the element under the pointer, a box for a
- * note's text and picture at its element, a numbered pin on the element of each note not yet sent that was made on the
- * page now shown, the list of every note not yet sent, and the Send menu.
+ * note's text and picture at its area, a numbered pin on the area of each note not yet sent that was made on the page
+ * now shown, the list of every note not yet sent, and the Send menu. A note's area is its element's visible rectangle,
+ * narrowed by its region when it has one.
+ *
+ * Take Picture arms one drag: a transparent cover in the layer takes the press, so the page sees none of it and keeps
+ * its open menus and popovers. On release the dragged area is pictured before the box opens at it, and the note is on
+ * the smallest element containing the area, with the area as its region.
  *
  * Inactive, the layer draws and runs nothing; the shield checks each press against the launchers the host named.
  * Active, it hit-tests the pointer once a frame and places pins again only on a scroll in any container, a resize, a
@@ -28,6 +33,11 @@ export type NotesLayer = {
    * page, and the rail is drawn at it. Returns the function that unnames it.
    */
   launcher(element: Element): () => void;
+  /**
+   * Activates the layer if needed and arms Take Picture: the next drag on the page pictures its area and opens a note
+   * box there. Does nothing when the host gave no `capture`.
+   */
+  takePicture(): void;
   /** How many notes have a change the host has not yet taken. */
   readonly pending: number;
   unmount(): void;
@@ -54,6 +64,9 @@ const TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><p
   + '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
 /** How long a chosen note's element is waited for on the page just opened before its box opens without it. */
 const SEEK_TIME = 1000;
+/** The least width and height, in CSS pixels, of a dragged area that is pictured. */
+const MIN_DRAG = 8;
+const REGION_SCALE = 10 ** REGION_DECIMALS;
 
 type Anchor = {
   readonly element: Element;
@@ -66,12 +79,50 @@ type Anchor = {
  * existing note it is undefined until the box's picture is changed.
  */
 type Box =
-  | { readonly kind: 'new'; readonly element: Element; readonly target: Fingerprint; picture: Blob | null }
+  | {
+    readonly kind: 'new';
+    readonly anchor: Anchor;
+    readonly target: Fingerprint;
+    readonly region: Region | undefined;
+    picture: Blob | null;
+  }
   | { readonly kind: 'edit'; readonly id: NoteId; picture: Blob | null | undefined };
 
 type Side = 'above' | 'below' | 'before' | 'after';
 
 type Rect = { left: number; top: number; right: number; bottom: number };
+
+type Point = { readonly x: number; readonly y: number };
+
+/** A drag over the page while Take Picture is armed, from where it was pressed to where the pointer is. */
+type Drag = { readonly from: Point; to: Point };
+
+/** `box` narrowed to `region`, given as fractions of it. */
+function narrow(box: Rect, region: Region | undefined): Rect {
+  if (!region) return box;
+  const width = box.right - box.left;
+  const height = box.bottom - box.top;
+  const left = box.left + region.x * width;
+  const top = box.top + region.y * height;
+  return { left, top, right: left + region.width * width, bottom: top + region.height * height };
+}
+
+const rectOf = (element: Element): Rect => {
+  const { left, top, right, bottom } = element.getBoundingClientRect();
+  return { left, top, right, bottom };
+};
+
+const roundFraction = (value: number) => Math.round(clamp(value, 0, 1) * REGION_SCALE) / REGION_SCALE;
+
+/** `area` as fractions of `box`, or undefined when no part of it is inside `box`. */
+function fractionsOf(area: Region, box: DOMRect): Region | undefined {
+  if (box.width <= 0 || box.height <= 0) return undefined;
+  const left = roundFraction((area.x - box.left) / box.width);
+  const top = roundFraction((area.y - box.top) / box.height);
+  const width = roundFraction((area.x + area.width - box.left) / box.width - left);
+  const height = roundFraction((area.y + area.height - box.top) / box.height - top);
+  return width > 0 && height > 0 ? { x: left, y: top, width, height } : undefined;
+}
 
 function clipsOf(element: Element): Element[] {
   const view = element.ownerDocument.defaultView!;
@@ -83,11 +134,11 @@ function clipsOf(element: Element): Element[] {
   return clips;
 }
 
-/** The part of `anchor`'s element that its clipping ancestors and the viewport leave visible, or null. */
-function visibleRect(anchor: Anchor, view: Window): Rect | null {
+/** The part of `anchor`'s element, narrowed to `region`, that its clipping ancestors and the viewport leave visible, or null. */
+function visibleRect(anchor: Anchor, view: Window, region?: Region): Rect | null {
   const box = anchor.element.getBoundingClientRect();
   if (box.width === 0 && box.height === 0) return null;
-  const rect: Rect = { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+  const rect = narrow({ left: box.left, top: box.top, right: box.right, bottom: box.bottom }, region);
   const clip = (other: Rect) => {
     rect.left = Math.max(rect.left, other.left);
     rect.top = Math.max(rect.top, other.top);
@@ -99,11 +150,12 @@ function visibleRect(anchor: Anchor, view: Window): Rect | null {
   return rect.right > rect.left && rect.bottom > rect.top ? rect : null;
 }
 
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+
 function place(node: HTMLElement, x: number, y: number): void {
   node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 
-const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
 /** Sets `node`'s text, keeping its text node when the text is unchanged: a node replaced during a press loses its click. */
 function setText(node: Node, text: string): void {
@@ -152,6 +204,10 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   };
   const highlight = element('div', 'highlight');
   highlight.hidden = true;
+  const cover = element('div', 'cover');
+  cover.hidden = true;
+  const area = element('div', 'area');
+  area.hidden = true;
   const pins = element('div', 'pins');
   const box = element('div', 'box');
   box.hidden = true;
@@ -178,6 +234,8 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   const rail = element('div', 'rail');
   rail.setAttribute('role', 'toolbar');
   const close = button('close', labels.close, CROSS);
+  const takeControl = ports.capture ? button('take-picture', labels.takePicture, CAMERA) : null;
+  takeControl?.setAttribute('aria-pressed', 'false');
   const listControl = button('list-control', labels.list, LIST);
   listControl.setAttribute('aria-expanded', 'false');
   const sendControl = ports.send ? button('send-control', labels.send, SEND) : null;
@@ -186,7 +244,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   const sendFailure = element('p', 'send-failure');
   sendFailure.setAttribute('role', 'alert');
   sendFailure.hidden = true;
-  rail.append(close, listControl, ...(sendControl ? [sendControl, sendFailure] : []));
+  rail.append(close, ...(takeControl ? [takeControl] : []), listControl, ...(sendControl ? [sendControl, sendFailure] : []));
   const panel = element('div', 'panel');
   panel.hidden = true;
   panel.setAttribute('role', 'list');
@@ -195,7 +253,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   menu.hidden = true;
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', labels.send);
-  root.append(highlight, pins, box, rail, panel, menu);
+  root.append(highlight, cover, area, pins, box, rail, panel, menu);
 
   const launchers = new Set<Element>();
   const followers = new Set<(active: boolean) => void>();
@@ -206,6 +264,11 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   const pinOf = new Map<NoteId, HTMLButtonElement>();
   const rowOf = new Map<NoteId, { item: HTMLElement; number: HTMLElement; text: HTMLElement; mark: HTMLElement | null }>();
   let open: Box | null = null;
+  /** Whether the next drag on the page is pictured. */
+  let armed = false;
+  let drag: Drag | null = null;
+  /** The dragged area whose picture is awaited before its box opens. */
+  let taking: Region | null = null;
   let previewUrl: string | null = null;
   let railSide: Side = 'above';
   /** The note chosen in the list, whose box opens once its page shows its element or the time is up. */
@@ -222,7 +285,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     launchers,
     picking: () => active,
     pick: (event) => pick(event.clientX, event.clientY),
-    escape: () => deactivate(),
+    escape: () => escape(),
     toggle: (launcher) => {
       pressed = launcher;
       toggle();
@@ -260,10 +323,36 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     }
   };
 
+  /** The open box's anchor and region. */
+  const openTarget = (): { anchor: Anchor | null; region: Region | undefined } | null => {
+    if (!open) return null;
+    if (open.kind === 'new') return { anchor: open.anchor, region: open.region };
+    const anchor = anchors.get(open.id) ?? null;
+    return { anchor: anchor?.element.isConnected ? anchor : null, region: entryOf(open.id)?.note.region };
+  };
+
+  /** The area being dragged or pictured, else the visible area of the open box's note. */
+  const outlined = (): Rect | null => {
+    const dragged = drag ? dragArea(drag) : taking;
+    if (dragged) return { left: dragged.x, top: dragged.y, right: dragged.x + dragged.width, bottom: dragged.y + dragged.height };
+    const target = openTarget();
+    return target?.anchor?.element.isConnected ? visibleRect(target.anchor, view, target.region) : null;
+  };
+
+  const placeArea = () => {
+    const rect = active ? outlined() : null;
+    area.hidden = rect === null;
+    if (!rect) return;
+    area.style.width = `${rect.right - rect.left}px`;
+    area.style.height = `${rect.bottom - rect.top}px`;
+    place(area, rect.left, rect.top);
+  };
+
   const placeBox = () => {
-    if (!open) return;
-    const anchor = open.kind === 'new' ? open.element : anchors.get(open.id)?.element;
-    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    const target = openTarget();
+    if (!target) return;
+    const anchor = target.anchor?.element;
+    const rect = anchor?.isConnected ? narrow(rectOf(anchor), target.region) : null;
     const width = box.offsetWidth;
     const height = box.offsetHeight;
     const left = rect ? rect.left : (view.innerWidth - width) / 2;
@@ -314,7 +403,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     const visible = new Set<NoteId>();
     for (const note of current) {
       const anchor = anchors.get(note.id);
-      const rect = anchor ? visibleRect(anchor, view) : null;
+      const rect = anchor ? visibleRect(anchor, view, note.region) : null;
       if (!rect) continue;
       const pin = pinOf.get(note.id);
       if (!pin) continue;
@@ -327,6 +416,10 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
 
   const hover = () => {
     hoverFrame = 0;
+    if (drag) {
+      placeArea();
+      return;
+    }
     const target = active && pointer ? hitTest(pointer.x, pointer.y) : null;
     highlight.hidden = target === null;
     if (!target) return;
@@ -359,6 +452,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     seekNote();
     placePins();
     placeBox();
+    placeArea();
     placeRail();
     hover();
   };
@@ -479,6 +573,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
       });
     } else showFailure(null);
     placeBox();
+    placeArea();
     placePins();
     field.focus({ preventScroll: true });
     field.setSelectionRange(text.length, text.length);
@@ -490,13 +585,14 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     box.hidden = true;
     showPicture(null);
     shield.returnFocus(host);
+    placeArea();
     placePins();
   };
 
   const pick = (x: number, y: number) => {
     closeMenu();
     const target = hitTest(x, y);
-    if (target) showBox({ kind: 'new', element: target, target: fingerprint(target), picture: null }, '');
+    if (target) showBox({ kind: 'new', anchor: anchorElement(target), target: fingerprint(target), region: undefined, picture: null }, '');
   };
 
   const openEdit = (id: NoteId) => {
@@ -521,9 +617,15 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     if (!current || !text) return;
     if (current.kind === 'new') {
       const id = crypto.randomUUID();
-      if (current.element.isConnected) anchors.set(id, anchorElement(current.element));
+      const { element: target } = current.anchor;
+      if (target.isConnected) anchors.set(id, current.anchor);
       store.create({
-        id, page: ports.page.current(), text, target: current.target, context: ports.describe?.(current.element) ?? {},
+        id,
+        page: ports.page.current(),
+        text,
+        target: current.target,
+        ...(current.region && { region: current.region }),
+        context: ports.describe?.(target) ?? {},
       }, current.picture);
     } else {
       store.edit(current.id, text);
@@ -532,15 +634,14 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     closeBox();
   };
 
-  /** The visible region of the open box's element, or null. */
+  /** The visible area of the open box's note, or null. */
   const boxRegion = (): Region | null => {
-    if (!open) return null;
-    const anchor = open.kind === 'new' ? anchorElement(open.element) : anchors.get(open.id);
-    const rect = anchor?.element.isConnected ? visibleRect(anchor, view) : null;
+    const target = openTarget();
+    const rect = target?.anchor?.element.isConnected ? visibleRect(target.anchor, view, target.region) : null;
     return rect && { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top };
   };
 
-  const takePicture = async () => {
+  const addPictureToBox = async () => {
     const current = open;
     const region = boxRegion();
     if (!current || !ports.capture) return;
@@ -559,6 +660,78 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     current.picture = result.value;
     showFailure(null);
     showPicture(result.value);
+  };
+
+  /** The cover stays while a picture is awaited, so the page does not answer the pointer until it is taken. */
+  const showArmed = () => {
+    cover.hidden = !armed && !taking;
+    takeControl?.setAttribute('aria-pressed', String(armed));
+    placeArea();
+  };
+
+  const arm = () => {
+    if (!ports.capture) return;
+    activate();
+    closeMenu();
+    closeBox();
+    taking = null;
+    armed = true;
+    showArmed();
+  };
+
+  const disarm = () => {
+    armed = false;
+    drag = null;
+    showArmed();
+  };
+
+  /** Escape on the page undoes one level: the open box, the area being pictured, the armed drag, then the layer. */
+  const escape = () => {
+    if (open) closeBox();
+    else if (taking) {
+      taking = null;
+      showArmed();
+    } else if (armed) disarm();
+    else deactivate();
+  };
+
+  const pointIn = (event: MouseEvent): Point => ({
+    x: clamp(event.clientX, 0, view.innerWidth),
+    y: clamp(event.clientY, 0, view.innerHeight),
+  });
+
+  function dragArea({ from, to }: Drag): Region {
+    return { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
+  }
+
+  /** Pictures `dragged` as the page shows it now, then opens a note box on it with the picture. */
+  const pictureArea = async (dragged: Region) => {
+    const capture = ports.capture!;
+    const container = containerOf(dragged, doc, inLayer);
+    const region = fractionsOf(dragged, container.getBoundingClientRect());
+    taking = dragged;
+    showArmed();
+    const result = await capture(dragged);
+    if (taking !== dragged || !active) return;
+    taking = null;
+    showArmed();
+    showBox({
+      kind: 'new', anchor: anchorElement(container), target: fingerprint(container), region, picture: result.ok ? result.value : null,
+    }, '');
+    if (!result.ok) showFailure(refusalLabel(result.error, labels.pictureFailed));
+  };
+
+  const release = () => {
+    const current = drag;
+    if (!current) return;
+    drag = null;
+    const dragged = dragArea(current);
+    if (dragged.width < MIN_DRAG || dragged.height < MIN_DRAG) {
+      placeArea();
+      return;
+    }
+    armed = false;
+    void pictureArea(dragged);
   };
 
   const togglePanel = () => {
@@ -642,13 +815,21 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     }
   });
   save.addEventListener('click', () => commit());
-  addPicture?.addEventListener('click', () => void takePicture());
+  addPicture?.addEventListener('click', () => void addPictureToBox());
   removePicture.addEventListener('click', () => {
     if (!open) return;
     open.picture = null;
     showPicture(null);
   });
   close.addEventListener('click', () => deactivate());
+  takeControl?.addEventListener('click', () => (armed ? disarm() : arm()));
+  cover.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || !armed) return;
+    const at = pointIn(event);
+    drag = { from: at, to: at };
+    cover.setPointerCapture(event.pointerId);
+  });
+  cover.addEventListener('pointerup', () => release());
   listControl.addEventListener('click', () => togglePanel());
   sendControl?.addEventListener('click', () => void openMenu());
   const stopStore = store.subscribe(receive);
@@ -666,6 +847,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     const options = { passive: true, signal: controller.signal };
     view.addEventListener('pointermove', (event) => {
       pointer = { x: event.clientX, y: event.clientY };
+      if (drag) drag.to = pointIn(event);
       if (!hoverFrame) hoverFrame = view.requestAnimationFrame(hover);
     }, options);
     for (const type of ['scroll', 'transitionend', 'transitioncancel', 'animationend']) {
@@ -698,6 +880,12 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     panel.hidden = true;
     listControl.setAttribute('aria-expanded', 'false');
     seek = null;
+    armed = false;
+    drag = null;
+    taking = null;
+    cover.hidden = true;
+    area.hidden = true;
+    takeControl?.setAttribute('aria-pressed', 'false');
     active = false;
     if (session) {
       session.controller.abort();
@@ -732,6 +920,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     activate,
     deactivate,
     toggle,
+    takePicture: arm,
     follow(listener) {
       followers.add(listener);
       return () => { followers.delete(listener); };

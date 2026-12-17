@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { NOTE_LIMITS, validateNote, type Note } from '../notes/note';
+import { NOTE_LIMITS, noteText, validateNote, type Note } from '../notes/note';
 
 /** The note module: the one text form, the same wherever it is imported, and what it refuses. */
 
@@ -17,6 +17,8 @@ const NOTE: Note = {
   },
   context: { Source: 'web/src/Menu.tsx:42', Command: { id: 'step.rename' } },
 };
+
+const REGION = { x: 0.125, y: 0.0005, width: 0.4, height: 0.255 };
 
 const EXPECTED = [
   'Annotation 3: Rename is unclear',
@@ -49,8 +51,27 @@ describe('note module', () => {
       [{ ...NOTE, context: { Source: Number.NaN } }, 'context.Source', 'type'],
       [{ ...NOTE, picture: { type: 'image/gif' } }, 'picture.type', 'format'],
       [(({ page: _page, ...rest }) => rest)(NOTE), 'page', 'missing'],
+      [{ ...NOTE, region: { ...REGION, x: '0.1' } }, 'region.x', 'type'],
+      [{ ...NOTE, region: { ...REGION, x: -0.1 } }, 'region.x', 'format'],
+      [{ ...NOTE, region: { ...REGION, y: 0.12345 } }, 'region.y', 'format'],
+      [{ ...NOTE, region: { ...REGION, width: 0 } }, 'region.width', 'empty'],
+      [{ ...NOTE, region: { ...REGION, x: 0.5, width: 0.6 } }, 'region.width', 'format'],
+      [{ ...NOTE, region: { ...REGION, y: 0.7, height: 0.4 } }, 'region.height', 'format'],
+      [{ ...NOTE, region: { x: 0, y: 0, width: 1 } }, 'region.height', 'missing'],
+      [{ ...NOTE, region: { ...REGION, depth: 1 } }, 'region.depth', 'unknown-key'],
     ];
     for (const [value, path, problem] of cases) expect(validateNote(value)).toEqual({ ok: false, error: { path, problem } });
     expect(validateNote({ ...NOTE, picture: { type: 'image/png' } }).ok).toBe(true);
+    expect(validateNote({ ...NOTE, region: REGION }).ok).toBe(true);
+    expect(validateNote({ ...NOTE, region: { x: 0.7, y: 0.9, width: 0.3, height: 0.1 } }).ok).toBe(true);
+    expect(validateNote({ ...NOTE, region: { x: 0, y: 0, width: 1, height: 1 } }).ok).toBe(true);
+  });
+
+  test('a note on part of its element gives the part, as percentages of the element, after its location', () => {
+    const lines = noteText({ ...NOTE, region: REGION }, 3).split('\n');
+    const location = lines.findIndex((line) => line.startsWith('Location: '));
+    expect(lines[location + 1]).toBe('Region: 40% wide and 25.5% tall, 12.5% from the element\'s left and 0.05% from its top');
+    expect(lines.filter((line) => line.startsWith('Region: '))).toHaveLength(1);
+    expect(noteText(NOTE, 3)).toBe(EXPECTED);
   });
 });
