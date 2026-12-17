@@ -3,7 +3,7 @@ import { err, ok, PICTURE_TYPES, type Note, type NoteId, type NotesPort, type Pi
 /**
  * The demo's notes port: notes kept in the page's local storage, so they outlast a reload and are shared by every
  * window of the origin, each told of another's change by the storage event. `window.faults` makes a method fail, or
- * with `lost` makes `create` do what was asked and then answer as if it could not be reached.
+ * with `lost` makes `create` do what was asked and then always answer as if it could not be reached.
  */
 
 export type Faults = Partial<Record<'create' | 'edit' | 'delete' | 'setPicture' | 'destinations' | 'send', PortError | 'lost'>>;
@@ -62,9 +62,8 @@ export function storageNotes(): NotesPort & { readonly notes: readonly Note[]; r
       const failed = fault('create');
       if (failed) return failed;
       const held = notes().find((candidate) => candidate.id === note.id);
-      if (held) return ok(held);
-      write([...notes(), note]);
-      return window.faults.create === 'lost' ? err({ reason: 'unavailable' }) : ok(note);
+      if (!held) write([...notes(), note]);
+      return window.faults.create === 'lost' ? err({ reason: 'unavailable' }) : ok(held ?? note);
     },
     async edit(id, text) {
       const failed = fault('edit');

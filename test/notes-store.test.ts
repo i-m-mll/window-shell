@@ -64,7 +64,7 @@ for (const [name, engine] of engines) {
 
     test('a refused write stays, shown as pending, and is retried; a retry never brings back a note deleted elsewhere', async () => {
       await fresh();
-      const first = await open();
+      const first = await open('?retry=5');
       await activate(first);
       await setFault(first, 'create', { reason: 'refused', label: 'Disk full' });
       await noteOn(first, '#node', 'one');
@@ -88,7 +88,7 @@ for (const [name, engine] of engines) {
       await items(second).nth(1).locator('.delete').click();
       await second.waitForFunction(() => window.notes.notes.length === 1);
       await setFault(first, 'create', null);
-      await first.waitForTimeout(1000);
+      await first.waitForFunction(() => window.layer.pending === 0);
       expect(await noteTexts(first)).toEqual(['one']);
       expect(await pinCount(first)).toBe(1);
 

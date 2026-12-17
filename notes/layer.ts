@@ -1,6 +1,6 @@
 import { fingerprint, resolve } from './fingerprint';
 import { shieldOf } from './shield';
-import { createNotesStore, type StoreNote } from './store';
+import { createNotesStore, RETRY_DELAYS, type RetryDelays, type StoreNote } from './store';
 import { css } from './style';
 import { keepOnTop } from './topLayer';
 import type { Destination, Fingerprint, NoteId, NotesPorts, PortError, Region } from './types';
@@ -28,7 +28,15 @@ export type NotesLayer = {
    * page, and the rail is drawn at it. Returns the function that unnames it.
    */
   launcher(element: Element): () => void;
+  /** How many notes have a change the host has not yet taken. */
+  readonly pending: number;
   unmount(): void;
+};
+
+export type NotesOptions = {
+  readonly document?: Document;
+  /** When writes the host did not take are tried again. */
+  readonly retry?: RetryDelays;
 };
 
 const HOST_TAG = 'window-shell-notes';
@@ -100,13 +108,14 @@ const clamp = (value: number, low: number, high: number) => Math.max(low, Math.m
 const refusalLabel = (error: PortError | null, fallback: string): string =>
   error?.reason === 'refused' && error.label ? error.label : fallback;
 
-export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLayer {
+export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): NotesLayer {
+  const doc = options.document ?? document;
   const view = doc.defaultView!;
   const { labels } = ports;
   const host = doc.createElement(HOST_TAG);
   host.setAttribute('data-window-shell-capture', 'exclude');
   const root = host.attachShadow({ mode: 'open' });
-  const store = createNotesStore(ports.notes);
+  const store = createNotesStore(ports.notes, options.retry ?? RETRY_DELAYS);
   const sheet = new view.CSSStyleSheet();
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
@@ -690,6 +699,9 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   return {
     get active() {
       return active;
+    },
+    get pending() {
+      return store.pending();
     },
     activate,
     deactivate,

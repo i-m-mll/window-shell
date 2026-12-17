@@ -6,7 +6,8 @@ import { fault, storageNotes } from './port';
 
 /**
  * The demo page as a host: the shield first, then the page, then the layer, loaded later. Query parameters give the
- * layer more ports: `send` a Send port with two destinations, `capture` a picture port. With `declare`, the page
+ * layer more ports: `send` a Send port with two destinations, `capture` a picture port; `retry` sets the store's retry
+ * delay, in milliseconds, for every failure. With `declare`, the page
  * declares its launcher and picture port under the host declaration, at the contract's version or at `version`, and
  * the layer, as one the page did not bundle, takes them from there.
  */
@@ -86,6 +87,6 @@ window.layer = mountNotes({
   ...(options.has('send') && { send }),
   ...(options.has('capture') && { capture }),
   ...(host?.kind === 'declared' && host.capture && { capture: host.capture }),
-});
+}, options.has('retry') ? { retry: { first: Number(options.get('retry')), last: Number(options.get('retry')) } } : {});
 if (!host || host.kind === 'declared') window.layer.launcher(host?.kind === 'declared' ? host.launcher : launcher);
 window.layer.follow((active) => launcher.setAttribute('aria-pressed', String(active)));

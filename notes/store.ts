@@ -46,6 +46,8 @@ export type NotesStore = {
   delete(id: NoteId): void;
   /** The note's picture, including one not yet taken by the host, or null. */
   picture(id: NoteId): Promise<Blob | null>;
+  /** How many notes have a change the host has not yet taken. */
+  pending(): number;
   /** Resolves once every step now being sent has been answered. */
   settled(): Promise<void>;
   /** Takes notes the host reports sent out of the toolbar before its list says so. */
@@ -54,8 +56,10 @@ export type NotesStore = {
   close(): void;
 };
 
-const FIRST_DELAY = 500;
-const LAST_DELAY = 15_000;
+/** How long the store waits before retrying: `first` after one failure, doubling with each failure in a row up to `last`, in milliseconds. */
+export type RetryDelays = { readonly first: number; readonly last: number };
+
+export const RETRY_DELAYS: RetryDelays = { first: 500, last: 15_000 };
 
 function merge(older: Write | undefined, newer: Write | undefined): Write | undefined {
   if (!older || !newer) return older ?? newer;
@@ -102,7 +106,7 @@ function withPicture(note: Note, picture: Blob | null): Note {
     : rest;
 }
 
-export function createNotesStore(port: NotesPort): NotesStore {
+export function createNotesStore(port: NotesPort, delays: RetryDelays = RETRY_DELAYS): NotesStore {
   let held: readonly Note[] = [];
   /** Every note the host has been seen to hold. */
   const seen = new Set<NoteId>();
@@ -153,7 +157,7 @@ export function createNotesStore(port: NotesPort): NotesStore {
 
   const scheduleRetry = () => {
     if (retry || closed || !failures.size) return;
-    const delay = Math.min(FIRST_DELAY * 2 ** Math.max(failuresInARow - 1, 0), LAST_DELAY);
+    const delay = Math.min(delays.first * 2 ** Math.max(failuresInARow - 1, 0), delays.last);
     retry = setTimeout(() => {
       retry = null;
       flush();
@@ -299,6 +303,7 @@ export function createNotesStore(port: NotesPort): NotesStore {
       const result = await port.picture(id);
       return result.ok ? result.value : null;
     },
+    pending: () => new Set([...pending.keys(), ...sending.keys()]).size,
     async settled() {
       await Promise.all(sending.values());
     },
