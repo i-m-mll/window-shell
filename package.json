@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "workspaces": [
     "browser",
+    "notes",
     "react"
   ],
   "scripts": {
@@ -11,6 +12,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
+    "playwright": "1.61.1",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   }
