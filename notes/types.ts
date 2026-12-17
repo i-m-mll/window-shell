@@ -1,6 +1,6 @@
 /** The contract between the notes layer and its host: the ports the host gives the layer, and the values they carry. */
 
-import type { Note, NoteContext, NoteId, Result } from './note';
+import type { Note, NoteContext, NoteId, Region, Result } from './note';
 
 export * from './note';
 
@@ -48,9 +48,7 @@ export type SendPort = {
   send(destination: DestinationId, notes: readonly NoteId[]): Promise<Result<readonly NoteId[], PortError>>;
 };
 
-/** A region of the viewport, in CSS pixels. */
-export type Region = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
-
+/** A picture of `region` of the viewport, given in CSS pixels. */
 export type CapturePort = (region: Region) => Promise<Result<Blob, PortError>>;
 export type DescribePort = (element: Element) => NoteContext;
 
@@ -72,6 +70,8 @@ export type Labels = {
   readonly save: string;
   /** The name of the pin of the note numbered `number`. */
   readonly pin: (number: number) => string;
+  /** The name of the rail's control that takes a picture of an area dragged on the page and makes a note of it. */
+  readonly takePicture: string;
   /** The name of the rail's control that shows the list of notes. */
   readonly list: string;
   /** The name of the rail's control that sends the notes. */

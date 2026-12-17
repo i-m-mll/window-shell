@@ -43,7 +43,13 @@ export type PictureType = (typeof PICTURE_TYPES)[number];
 /** That a note has a picture, and its type; the picture's bytes travel beside the note. */
 export type NotePicture = { readonly type: PictureType };
 
-/** A note on a page element that has not been sent. */
+/** A rectangle: its left and top edges, its width and its height. */
+export type Region = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+
+/** The decimals a note's region is rounded to. */
+export const REGION_DECIMALS = 4;
+
+/** A note on a page element, or on part of one, that has not been sent. */
 export type Note = {
   /** Made by the layer once; every write of the note names it. */
   readonly id: NoteId;
@@ -51,6 +57,11 @@ export type Note = {
   readonly page: string;
   readonly text: string;
   readonly target: Fingerprint;
+  /**
+   * The part of the target's box the note is about, as fractions of its width and height, each rounded to
+   * `REGION_DECIMALS` decimals. Absent, the whole element.
+   */
+  readonly region?: Region;
   readonly context: NoteContext;
   /** Absent when the user added no picture. */
   readonly picture?: NotePicture;
@@ -166,11 +177,34 @@ function pictureProblem(value: unknown): Check {
   return (PICTURE_TYPES as readonly unknown[]).includes(value.type) ? null : { path: `${path}.type`, problem: 'format' };
 }
 
+const REGION_SCALE = 10 ** REGION_DECIMALS;
+/** How far a sum of rounded fractions may pass 1 by the arithmetic of adding them. */
+const REGION_EPSILON = 1e-9;
+
+const isFraction = (value: unknown): value is number =>
+  typeof value === 'number' && value >= 0 && value <= 1 && Math.round(value * REGION_SCALE) / REGION_SCALE === value;
+
+function regionProblem(value: unknown): Check {
+  const path = 'region';
+  if (!isRecord(value)) return { path, problem: 'type' };
+  const shape = keys(value, path, ['x', 'y', 'width', 'height']);
+  if (shape) return shape;
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    if (typeof value[key] !== 'number') return { path: `${path}.${key}`, problem: 'type' };
+    if (!isFraction(value[key])) return { path: `${path}.${key}`, problem: 'format' };
+  }
+  const { x, y, width, height } = value as Region;
+  if (width === 0) return { path: `${path}.width`, problem: 'empty' };
+  if (height === 0) return { path: `${path}.height`, problem: 'empty' };
+  if (x + width > 1 + REGION_EPSILON) return { path: `${path}.width`, problem: 'format' };
+  return y + height > 1 + REGION_EPSILON ? { path: `${path}.height`, problem: 'format' } : null;
+}
+
 /** `value` as a note, or the first way it is not one. A note holds no key beyond those its type declares. */
 export function validateNote(value: unknown): Result<Note, NoteProblem> {
   const problem = ((): Check => {
     if (!isRecord(value)) return { path: '', problem: 'type' };
-    const shape = keys(value, '', ['id', 'page', 'text', 'target', 'context'], ['picture']);
+    const shape = keys(value, '', ['id', 'page', 'text', 'target', 'context'], ['region', 'picture']);
     if (shape) return { ...shape, path: shape.path.slice(1) };
     const id = string(value.id, 'id', NOTE_LIMITS.id, true);
     if (id) return id;
@@ -178,6 +212,7 @@ export function validateNote(value: unknown): Result<Note, NoteProblem> {
     return string(value.page, 'page', NOTE_LIMITS.page, true)
       ?? string(value.text, 'text', NOTE_LIMITS.text, true)
       ?? fingerprintProblem(value.target)
+      ?? ('region' in value ? regionProblem(value.region) : null)
       ?? contextProblem(value.context)
       ?? ('picture' in value ? pictureProblem(value.picture) : null);
   })();
@@ -191,6 +226,12 @@ function elementLine(target: Fingerprint): string {
   return `${target.tag}${id}${classes}${attributes}`;
 }
 
+const percent = (fraction: number) => `${Number((fraction * 100).toFixed(REGION_DECIMALS - 2))}%`;
+
+function regionLine({ x, y, width, height }: Region): string {
+  return `${percent(width)} wide and ${percent(height)} tall, ${percent(x)} from the element's left and ${percent(y)} from its top`;
+}
+
 /** The text form agents read of `note`, numbered `ordinal`: its text, then one labelled field a line. */
 export function noteText(note: Note, ordinal: number): string {
   const fields: [string, string][] = [
@@ -198,6 +239,7 @@ export function noteText(note: Note, ordinal: number): string {
     ['Element', elementLine(note.target)],
     ['Location', note.target.path],
   ];
+  if (note.region) fields.push(['Region', regionLine(note.region)]);
   if (note.target.text) fields.push(['Element text', note.target.text]);
   for (const [label, value] of Object.entries(note.context)) {
     fields.push([label, typeof value === 'string' ? value : JSON.stringify(value)]);

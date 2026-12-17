@@ -1,4 +1,4 @@
-import { FINGERPRINT_TEXT, NOTE_LIMITS, type Fingerprint } from './note';
+import { FINGERPRINT_TEXT, NOTE_LIMITS, type Fingerprint, type Region } from './note';
 
 /**
  * Fingerprints page elements and finds them again after a re-render, following web-remarq: an element is found first
@@ -79,6 +79,7 @@ function score(print: Fingerprint, element: Element): number {
 
 /** The element in `doc` that `print` was taken from, or null if none looks enough like it. */
 export function resolve(print: Fingerprint, doc: Document, skip: (element: Element) => boolean): Element | null {
+  if (print.tag === 'body') return doc.body;
   if (print.id) {
     const byId = doc.getElementById(print.id);
     if (byId && byId.localName === print.tag && !skip(byId)) return byId;
@@ -96,4 +97,25 @@ export function resolve(print: Fingerprint, doc: Document, skip: (element: Eleme
     }
   }
   return best;
+}
+
+/** How far, in CSS pixels, a region may stand outside an element's box and still be inside it. */
+const CONTAIN_SLACK = 0.5;
+
+/**
+ * The smallest element whose box contains `region`: from the element at its centre, up through its ancestors to the
+ * first whose box contains it, ending at the body.
+ */
+export function containerOf(region: Region, doc: Document, skip: (element: Element) => boolean): Element {
+  const x = region.x + region.width / 2;
+  const y = region.y + region.height / 2;
+  const start = doc.elementsFromPoint(x, y).find((element) => !skip(element)) ?? doc.body;
+  for (let element: Element | null = start; element && element !== doc.body; element = element.parentElement) {
+    const box = element.getBoundingClientRect();
+    if (box.left - CONTAIN_SLACK <= region.x && box.top - CONTAIN_SLACK <= region.y
+      && box.right + CONTAIN_SLACK >= region.x + region.width && box.bottom + CONTAIN_SLACK >= region.y + region.height) {
+      return element;
+    }
+  }
+  return doc.body;
 }

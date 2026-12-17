@@ -20,6 +20,8 @@ declare global {
     notes: ReturnType<typeof storageNotes>;
     layer: import('../layer').NotesLayer;
     captures: Region[];
+    /** For each capture, the ids of the page's menus, options and hover actions shown when it was taken. */
+    capturedShown: string[][];
     sent: { destination: string; notes: readonly string[] }[];
     /** When set, Send sends only these of the notes it is given. */
     sendOnly?: readonly string[];
@@ -28,10 +30,13 @@ declare global {
 }
 
 window.captures = [];
+window.capturedShown = [];
 window.sent = [];
 
 const capture: CapturePort = async (region) => {
   window.captures.push(region);
+  window.capturedShown.push([...document.querySelectorAll('[role=menu], [role=listbox], #card-action')]
+    .filter((node) => node.checkVisibility()).map((node) => node.id));
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(region.width)), Math.max(1, Math.round(region.height)));
   const context = canvas.getContext('2d')!;
   context.fillStyle = '#3b82f6';
@@ -80,6 +85,7 @@ window.layer = mountNotes({
     list: 'Notes',
     send: 'Send',
     delete: 'Delete',
+    takePicture: 'Take Picture',
     addPicture: 'Add Picture',
     removePicture: 'Remove Picture',
     picture: 'Picture',

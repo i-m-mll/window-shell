@@ -30,6 +30,18 @@ export const css = String.raw`
   border-radius: 2px;
 }
 
+.cover { position: fixed; inset: 0; cursor: crosshair; }
+
+.area {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--notes-accent);
+  border-radius: 2px;
+}
+
 .pin {
   position: fixed;
   top: 0;
@@ -160,7 +172,7 @@ button { font: inherit; color: inherit; }
 
 .rail[data-axis='column'] { flex-direction: column; }
 
-.close, .list-control, .send-control {
+.close, .take-picture, .list-control, .send-control {
   display: grid;
   place-items: center;
   width: 28px;
@@ -172,9 +184,9 @@ button { font: inherit; color: inherit; }
   cursor: pointer;
 }
 
-.close:hover, .list-control:hover, .send-control:hover { background: var(--surface-hover, rgba(255, 255, 255, 0.06)); }
+.close:hover, .take-picture:hover, .list-control:hover, .send-control:hover { background: var(--surface-hover, rgba(255, 255, 255, 0.06)); }
 
-.list-control[aria-expanded='true'], .send-control[aria-expanded='true'] { background: var(--surface-active, rgba(255, 255, 255, 0.1)); }
+.take-picture[aria-pressed='true'], .list-control[aria-expanded='true'], .send-control[aria-expanded='true'] { background: var(--surface-active, rgba(255, 255, 255, 0.1)); }
 
 .send-control:disabled { opacity: 0.4; cursor: default; }
 
