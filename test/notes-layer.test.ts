@@ -86,6 +86,23 @@ for (const [name, engine] of engines) {
       await close();
     }, 30_000);
 
+    test('a press of another button on the launcher reaches the page and leaves the layer as it is', async () => {
+      await open();
+      // The host's own context menu replaces the browser's.
+      await page.evaluate(() => document.getElementById('notes-launcher')!.addEventListener('contextmenu', (event) => event.preventDefault()));
+      for (const state of [false, true]) {
+        if (state) await activate(page);
+        const before = await pageEvents(page);
+        await page.click(LAUNCHER, { button: 'right' });
+        await frames(page, 2);
+        const seen = await page.evaluate((from) => window.pageEvents.slice(from), before);
+        expect(seen).toContain('contextmenu@#notes-launcher');
+        expect(seen).toContain('mousedown@#notes-launcher');
+        expect(await page.evaluate(() => window.layer.active)).toBe(state);
+      }
+      await close();
+    }, 30_000);
+
     test('annotating an open combobox option keeps its input focused and the list open', async () => {
       await open();
       await page.click('#combo');
