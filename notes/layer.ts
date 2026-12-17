@@ -3,7 +3,7 @@ import { shieldOf } from './shield';
 import { createNotesStore, RETRY_DELAYS, type RetryDelays, type StoreNote } from './store';
 import { css } from './style';
 import { keepOnTop } from './topLayer';
-import { REGION_DECIMALS, type Destination, type Fingerprint, type NoteId, type NotesPorts, type PortError, type Region } from './types';
+import { REGION_DECIMALS, type Destination, type Fingerprint, type NoteId, type NotesPorts, type PortError, type Region, type SendProblems } from './types';
 
 /**
  * The notes layer: a rail of controls at the host's launcher, a highlight on the element under the pointer, a box for a
@@ -274,6 +274,9 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   /** The note chosen in the list, whose box opens once its page shows its element or the time is up. */
   let seek: { id: NoteId; until: number } | null = null;
   let sendBusy = false;
+  /** Why the last send through this layer failed, which is shown on Send before the host's own problem. */
+  let sendError: PortError | null = null;
+  let problems: SendProblems = { send: null, notes: {} };
   let pointer: { x: number; y: number } | null = null;
   let hoverFrame = 0;
   let layoutFrame = 0;
@@ -311,6 +314,12 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   };
 
   const entryOf = (id: NoteId) => notes.find((entry) => entry.note.id === id);
+  /** Why a note is marked: its write that failed, or else the host's problem with it. */
+  const markOf = ({ note, unsaved }: StoreNote): PortError | null => {
+    if (unsaved) return unsaved;
+    const problem = problems.notes[note.id];
+    return problem === undefined ? null : { reason: 'refused', label: problem };
+  };
 
   /** Finds again the element of each shown note whose element is unknown or gone. */
   const resolveAnchors = (current: readonly { id: NoteId; target: Fingerprint }[]) => {
@@ -470,7 +479,9 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
       if (anchor) session?.resizes.unobserve(anchor.element);
       anchors.delete(id);
     }
-    arrange(pins, notes.map(({ note, unsaved }, index) => {
+    arrange(pins, notes.map((entry, index) => {
+      const { note } = entry;
+      const unsaved = markOf(entry);
       let pin = pinOf.get(note.id);
       if (!pin) {
         pin = element('button', 'pin');
@@ -499,7 +510,9 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     if (panel.hidden) return;
     const ids = new Set(notes.map(({ note }) => note.id));
     for (const id of rowOf.keys()) if (!ids.has(id)) rowOf.delete(id);
-    arrange(panel, notes.map(({ note, unsaved }, index) => {
+    arrange(panel, notes.map((entry, index) => {
+      const { note } = entry;
+      const unsaved = markOf(entry);
       let row = rowOf.get(note.id);
       if (!row) {
         const item = element('div', 'item');
@@ -547,7 +560,8 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   };
 
   const showUnsaved = (id: NoteId) => {
-    const unsaved = entryOf(id)?.unsaved ?? null;
+    const entry = entryOf(id);
+    const unsaved = entry ? markOf(entry) : null;
     showFailure(unsaved ? refusalLabel(unsaved, labels.pending) : null);
   };
 
@@ -748,6 +762,12 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   };
 
   const showSendFailure = (error: PortError | null) => {
+    sendError = error;
+    renderSendFailure();
+  };
+
+  const renderSendFailure = () => {
+    const error: PortError | null = sendError ?? (problems.send === null ? null : { reason: 'refused', label: problems.send });
     sendFailure.hidden = error === null;
     sendFailure.textContent = error ? refusalLabel(error, labels.sendFailed) : '';
     if (sendControl) {
@@ -859,11 +879,17 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     const resizes = new ResizeObserver(scheduleLayout);
     resizes.observe(doc.documentElement);
     const stopFollowing = store.follow();
+    const stopProblems = ports.send?.problems?.((next) => {
+      problems = next;
+      receive();
+      renderSendFailure();
+    }) ?? (() => {});
     const stopTop = keepOnTop(host);
     session = {
       controller, mutations, resizes,
       stop: () => {
         stopFollowing();
+        stopProblems();
         stopTop();
       },
     };
