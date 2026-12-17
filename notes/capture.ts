@@ -15,19 +15,25 @@ const isRefusal = (value: unknown): value is CaptureRefusal =>
 
 /**
  * The `capture` port over a shell's capture. A refusal is the port's `refused` error, with the host's word for its code
- * from `labels` when it has one; a rejection that is not a refusal is a defect and is thrown.
+ * from `labels` when it has one. A rejection that is not a refusal, or an answer that is not an `ArrayBuffer`, is a
+ * defect and is thrown.
  */
 export function shellCapturePort(
   capture: ShellCapture,
   labels: Readonly<Partial<Record<CaptureRefusalCode, string>>> = {},
 ): CapturePort {
   return async ({ x, y, width, height }) => {
+    let answer: unknown;
     try {
-      return ok(new Blob([await capture({ x, y, width, height })], { type: 'image/png' }));
+      answer = await capture({ x, y, width, height });
     } catch (thrown) {
       if (!isRefusal(thrown)) throw thrown;
       const label = labels[thrown.code];
       return err({ reason: 'refused', ...(label !== undefined && { label }) });
     }
+    if (!(answer instanceof ArrayBuffer)) {
+      throw new TypeError(`a shell's capture answered ${Object.prototype.toString.call(answer)}, not an ArrayBuffer`);
+    }
+    return ok(new Blob([answer], { type: 'image/png' }));
   };
 }

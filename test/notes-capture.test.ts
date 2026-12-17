@@ -34,3 +34,8 @@ test('a rejection that is not a refusal is thrown', async () => {
   await expect(shellCapturePort(async () => { throw defect; })(REGION)).rejects.toBe(defect);
   await expect(shellCapturePort(async () => { throw { code: 'other' }; })(REGION)).rejects.toEqual({ code: 'other' });
 });
+
+test('an answer that is not an ArrayBuffer, such as an array of numbers, is not made into a picture', async () => {
+  const numbers = shellCapturePort(async () => [137, 80, 78, 71] as unknown as ArrayBuffer);
+  await expect(numbers(REGION)).rejects.toBeInstanceOf(TypeError);
+});
