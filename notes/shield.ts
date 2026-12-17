@@ -6,7 +6,8 @@
  *
  * An event that belongs to a layer is delivered inside that layer and nowhere else, so using the layer is never seen by
  * the page as a press outside, a loss of focus or a key press, and the page's open menus, popovers and comboboxes stay
- * as they are. A press on a launcher the host named toggles its layer and is kept from the page. While a layer picks, a
+ * as they are. A primary press on a launcher the host named toggles its layer and is kept from the page; a press of any
+ * other button on it reaches the page, so the host can give its launcher a context menu. While a layer picks, a
  * press on the page is the layer's too: the page sees none of it and the element's own action does not run. Pointer
  * movement and the wheel always reach the page.
  *
@@ -131,6 +132,10 @@ function createShield(view: Window): Shield {
     if (event.cancelable && !event.type.startsWith('touch')) event.preventDefault();
   };
 
+  /** A press of the primary button, or a touch. Other buttons on a launcher are the host's, such as its context menu. */
+  const primary = (event: Event): boolean =>
+    event.type.startsWith('touch') || (event.type !== 'contextmenu' && event.type !== 'auxclick' && (event as MouseEvent).button === 0);
+
   const onPointer = (event: Event): void => {
     if (!clients.size) return;
     const origin = event.composedPath()[0];
@@ -149,6 +154,7 @@ function createShield(view: Window): Shield {
     }
     const launched = launcherOf(event);
     if (launched) {
+      if (!primary(event)) return;
       take(event);
       if (event.type === 'click' && (event as MouseEvent).button === 0) launched.client.toggle(launched.launcher);
       return;
