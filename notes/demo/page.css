@@ -14,3 +14,8 @@ section { position: relative; min-height: 180px; }
 .node { position: absolute; left: 40px; top: 40px; padding: 8px; background: #333; }
 .mover { width: 80px; padding: 8px; background: #333; transition: transform 120ms; }
 .mover.moved { transform: translate(120px, 40px); }
+.backdrop { position: fixed; inset: 0; z-index: 20; }
+#modal-menu { z-index: 21; }
+.menu[hidden] { display: none; }
+.cover { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.5); }
+.cover button { position: absolute; left: 24px; top: 80px; }

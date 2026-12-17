@@ -1,8 +1,9 @@
 /**
  * A page with transient state for trying the notes layer: a launcher in the page's own chrome, a menu that closes on
  * an outside press, a combobox that closes when its input loses focus, a scrolling list that can re-render, an action
- * shown only while the pointer is over its card, a panned and zoomed canvas, an element moved by a CSS transition and
- * a modal dialog. Every press, key and focus event the page sees is logged in `window.pageEvents`, from listeners on
+ * shown only while the pointer is over its card, a panned and zoomed canvas, an element moved by a CSS transition, a
+ * modal dialog, a modal menu whose full-window backdrop closes it on a press, and a modal dialog whose box covers the
+ * window. Every press, key and focus event the page sees is logged in `window.pageEvents`, from listeners on
  * the document and, in the capture phase, on the window.
  */
 
@@ -41,8 +42,14 @@ document.body.innerHTML = `
     <section><div id="card" class="card">Card <button id="card-action" hidden>Edit</button></div></section>
     <section><div id="viewport" class="viewport"><div id="canvas" class="canvas"><div id="node" class="node">Node</div></div></div></section>
     <section><div id="mover" class="mover">Mover</div></section>
+    <section>
+      <button id="modal-menu-button" aria-haspopup="menu">More</button>
+      <div id="modal-menu" class="menu" role="menu" hidden><button role="menuitem" data-testid="duplicate">Duplicate</button></div>
+    </section>
   </main>
+  <div id="backdrop" class="backdrop" role="presentation" hidden></div>
   <dialog id="modal"><p id="modal-text">Dialog</p><button id="modal-ok">OK</button></dialog>
+  <dialog id="cover" class="cover"><button id="cover-button">Cover</button></dialog>
 `;
 
 const describe = (target: EventTarget | null): string => {
@@ -71,6 +78,17 @@ for (const item of menu.querySelectorAll<HTMLButtonElement>('[role=menuitem]')) 
 }
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') menu.hidden = true;
+});
+
+const modalMenu = document.getElementById('modal-menu')!;
+const backdrop = document.getElementById('backdrop')!;
+document.getElementById('modal-menu-button')!.addEventListener('click', () => {
+  modalMenu.hidden = false;
+  backdrop.hidden = false;
+});
+backdrop.addEventListener('pointerdown', () => {
+  modalMenu.hidden = true;
+  backdrop.hidden = true;
 });
 
 const combo = document.getElementById('combo') as HTMLInputElement;
