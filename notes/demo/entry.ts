@@ -1,12 +1,13 @@
 import '../shield';
 import './page';
 import { declareHost, HOST_GLOBAL } from '../host';
-import type { CapturePort, Region, SendPort } from '../types';
+import type { CapturePort, Region, SendPort, SendProblems } from '../types';
 import { fault, storageNotes } from './port';
 
 /**
  * The demo page as a host: the shield first, then the page, then the layer, loaded later. Query parameters give the
- * layer more ports: `send` a Send port with two destinations (which sends only `window.sendOnly` when that is set), `capture` a picture port; `retry` sets the store's retry
+ * layer more ports: `send` a Send port with two destinations (which sends only `window.sendOnly` when that is set, and
+ * states the problems `window.problems` gives), `capture` a picture port; `retry` sets the store's retry
  * delay, in milliseconds, for every failure. With `declare`, the page
  * declares its launcher and picture port under the host declaration, at the contract's version or at `version`, and
  * the layer, as one the page did not bundle, takes them from there.
@@ -25,6 +26,8 @@ declare global {
     sent: { destination: string; notes: readonly string[] }[];
     /** When set, Send sends only these of the notes it is given. */
     sendOnly?: readonly string[];
+    /** States the host's problems with sending. */
+    problems: (problems: SendProblems) => void;
     declared: string;
   }
 }
@@ -54,6 +57,9 @@ const { declaredHost, mountNotes } = await import('../index');
 
 window.notes = storageNotes();
 
+const problemListeners = new Set<(problems: SendProblems) => void>();
+window.problems = (problems) => problemListeners.forEach((listener) => listener(problems));
+
 const send: SendPort = {
   async destinations() {
     return fault('destinations') ?? { ok: true, value: [{ id: 'inbox', label: 'Inbox' }, { id: 'archive', label: 'Archive' }] };
@@ -65,6 +71,10 @@ const send: SendPort = {
     const sent = window.sendOnly ? notes.filter((id) => window.sendOnly!.includes(id)) : notes;
     window.notes.remove(sent);
     return { ok: true, value: sent };
+  },
+  problems(listener) {
+    problemListeners.add(listener);
+    return () => { problemListeners.delete(listener); };
   },
 };
 

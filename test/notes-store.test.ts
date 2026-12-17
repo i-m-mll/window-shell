@@ -226,6 +226,28 @@ for (const [name, engine] of engines) {
       await context.close();
     }, 30_000);
 
+    test("the host's problem with a note is stated on its pin and list row, and one with no note on Send", async () => {
+      await fresh();
+      const page = await open('?send');
+      await activate(page);
+      await noteOn(page, '#node', 'one');
+      await noteOn(page, '#card', 'two');
+      const [, second] = (await stored(page)).map((note) => note.id);
+      await page.evaluate((id) => window.problems({ send: 'Not accepted', notes: { [id]: 'Too large' } }), second);
+      await sendFailure(page).waitFor({ state: 'visible' });
+      expect(await sendFailure(page).textContent()).toBe('Not accepted');
+      expect(await page.locator(`${LAYER} .pin[data-unsaved]`).count()).toBe(1);
+      expect(await pin(page, 2).getAttribute('title')).toBe('Too large');
+      await listControl(page).click();
+      expect(await items(page).nth(1).locator('.unsaved').textContent()).toBe('Too large');
+      expect(await items(page).nth(0).locator('.unsaved').count()).toBe(0);
+
+      await page.evaluate(() => window.problems({ send: null, notes: {} }));
+      await sendFailure(page).waitFor({ state: 'hidden' });
+      expect(await page.locator(`${LAYER} .pin[data-unsaved]`).count()).toBe(0);
+      await context.close();
+    }, 30_000);
+
     test('a layer the page did not bundle uses its declared launcher and picture port only at its own version', async () => {
       await fresh();
       const same = await open('?declare');

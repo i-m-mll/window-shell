@@ -41,11 +41,22 @@ export type DestinationId = string;
 /** A place the host can send notes to; its label is the host's word for it. */
 export type Destination = { readonly id: DestinationId; readonly label: string };
 
+/**
+ * What the host says, in its own words, of notes it could not send after `send` answered: one word on Send, for a
+ * problem with no note of its own, and one on each note a problem is about.
+ */
+export type SendProblems = { readonly send: string | null; readonly notes: Readonly<Record<NoteId, string>> };
+
 /** What Send offers and what sending does. Notes sent leave the `notes` port's list. */
 export type SendPort = {
   destinations(): Promise<Result<readonly Destination[], PortError>>;
   /** Sends what it can of `notes` and answers the ids it sent; a note it did not send keeps its pin. */
   send(destination: DestinationId, notes: readonly NoteId[]): Promise<Result<readonly NoteId[], PortError>>;
+  /**
+   * Calls `listener` with the host's problems each time they change, until the returned function is called; the layer
+   * follows them while it is active. Absent, there are none.
+   */
+  problems?(listener: (problems: SendProblems) => void): () => void;
 };
 
 /** A picture of `region` of the viewport, given in CSS pixels. */
