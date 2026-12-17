@@ -6,6 +6,7 @@
   "exports": {
     ".": "./index.ts",
     "./note": "./note.ts",
+    "./capture": "./capture.ts",
     "./host": "./host.ts",
     "./shield": "./shield.ts",
     "./memory": "./memory.ts",
