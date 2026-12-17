@@ -6,7 +6,7 @@ import { fault, storageNotes } from './port';
 
 /**
  * The demo page as a host: the shield first, then the page, then the layer, loaded later. Query parameters give the
- * layer more ports: `send` a Send port with two destinations (which sends only `window.sendOnly` when that is set, and
+ * layer more ports: `send` a Send port with two destinations (one with `one`) (which sends only `window.sendOnly` when that is set, and
  * states the problems `window.problems` gives), `capture` a picture port; `retry` sets the store's retry
  * delay, in milliseconds, for every failure. With `declare`, the page
  * declares its launcher and picture port under the host declaration, at the contract's version or at `version`, and
@@ -62,7 +62,8 @@ window.problems = (problems) => problemListeners.forEach((listener) => listener(
 
 const send: SendPort = {
   async destinations() {
-    return fault('destinations') ?? { ok: true, value: [{ id: 'inbox', label: 'Inbox' }, { id: 'archive', label: 'Archive' }] };
+    const all = [{ id: 'inbox', label: 'Inbox' }, { id: 'archive', label: 'Archive' }];
+    return fault('destinations') ?? { ok: true, value: options.has('one') ? all.slice(0, 1) : all };
   },
   async send(destination, notes) {
     window.sent.push({ destination, notes });

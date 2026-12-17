@@ -797,6 +797,10 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
       showSendFailure(result.error);
       return;
     }
+    if (result.value.length === 1) {
+      void sendTo(result.value[0]!);
+      return;
+    }
     menu.replaceChildren(...result.value.map((destination) => {
       const item = element('button', 'destination');
       item.type = 'button';
