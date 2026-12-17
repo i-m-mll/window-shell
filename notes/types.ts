@@ -1,55 +1,37 @@
 /** The contract between the notes layer and its host: the ports the host gives the layer, and the values they carry. */
 
-export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
+import type { Note, NoteContext, NoteId, Result } from './note';
 
-export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
-export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
-
-/** Why a port could not do what was asked: it could not be reached, or it refused. */
-export type PortError = { readonly reason: 'unavailable' | 'refused' };
+export * from './note';
 
 /**
- * What identifies a page element across re-renders, after web-remarq's fingerprint: its stable attributes, its leading
- * text and its path from the nearest ancestor with an id.
+ * The version of this contract. A page that declares host ports for a layer it did not bundle names it, and a layer
+ * uses them only when it is its own (see `host.ts`). It changes whenever a port's type changes.
  */
-export type Fingerprint = {
-  readonly tag: string;
-  readonly id: string | null;
-  /** Stable attributes: test ids, role, name, label, href and the like. */
-  readonly attributes: Readonly<Record<string, string>>;
-  /** Class names that do not look generated. */
-  readonly classes: readonly string[];
-  /** The element's text, collapsed and cut to a prefix. */
-  readonly text: string;
-  /** A selector from the nearest ancestor with an id, or from the body, by tag and position among siblings. */
-  readonly path: string;
-};
+export const NOTES_CONTRACT_VERSION = 1;
 
-export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+/**
+ * Why a port did not do what was asked: it could not be reached; it refused, with the host's own word for why when it
+ * has one; or the host holds no such note, as when it was deleted or sent elsewhere, so the write is settled.
+ */
+export type PortError =
+  | { readonly reason: 'unavailable' }
+  | { readonly reason: 'refused'; readonly label?: string }
+  | { readonly reason: 'absent' };
 
-/** What the host adds to a note about its element. */
-export type NoteContext = Readonly<Record<string, JsonValue>>;
-
-export type NoteId = string;
-
-/** A note on a page element that has not been sent. */
-export type Note = {
-  readonly id: NoteId;
-  /** The host's key for where the note was made; its pin shows only there. */
-  readonly page: string;
-  readonly text: string;
-  readonly target: Fingerprint;
-  readonly context: NoteContext;
-};
-
-export type NoteDraft = Omit<Note, 'id'>;
-
-/** The host's notes not yet sent, in the order their pins are numbered. */
+/**
+ * The host's notes not yet sent, in the order their pins are numbered. Writes are idempotent: the layer repeats one
+ * whose answer it did not get, and a `create` of a note the host already holds answers with the held note.
+ */
 export type NotesPort = {
   list(): Promise<Result<readonly Note[], PortError>>;
-  create(draft: NoteDraft): Promise<Result<Note, PortError>>;
+  create(note: Note): Promise<Result<Note, PortError>>;
   edit(id: NoteId, text: string): Promise<Result<Note, PortError>>;
   delete(id: NoteId): Promise<Result<void, PortError>>;
+  /** The picture of a note whose `picture` is set. */
+  picture(id: NoteId): Promise<Result<Blob, PortError>>;
+  /** Gives a note `picture`, or with null removes its picture. */
+  setPicture(id: NoteId, picture: Blob | null): Promise<Result<Note, PortError>>;
   /** Calls `listener` with the whole list each time it changes, until the returned function is called. */
   follow(listener: (notes: readonly Note[]) => void): () => void;
 };
@@ -59,7 +41,7 @@ export type DestinationId = string;
 /** A place the host can send notes to; its label is the host's word for it. */
 export type Destination = { readonly id: DestinationId; readonly label: string };
 
-/** What Send offers and what sending does. */
+/** What Send offers and what sending does. Notes sent leave the `notes` port's list. */
 export type SendPort = {
   destinations(): Promise<Result<readonly Destination[], PortError>>;
   send(destination: DestinationId, notes: readonly NoteId[]): Promise<Result<void, PortError>>;
@@ -67,6 +49,17 @@ export type SendPort = {
 
 /** A region of the viewport, in CSS pixels. */
 export type Region = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+
+export type CapturePort = (region: Region) => Promise<Result<Blob, PortError>>;
+export type DescribePort = (element: Element) => NoteContext;
+
+/** The host's pages, by the keys notes carry. */
+export type PagesPort = {
+  /** The key of the page now shown, read when a note is made and whenever pins are placed. */
+  current(): string;
+  /** Shows the page `page`. */
+  open(page: string): void;
+};
 
 /** Every word the layer shows. The layer has no text of its own. */
 export type Labels = {
@@ -78,19 +71,34 @@ export type Labels = {
   readonly save: string;
   /** The name of the pin of the note numbered `number`. */
   readonly pin: (number: number) => string;
-  /** Shown in the note box when the host did not save the note. */
-  readonly saveFailed: string;
+  /** The name of the rail's control that shows the list of notes. */
+  readonly list: string;
+  /** The name of the rail's control that sends the notes. */
+  readonly send: string;
+  /** The name of the control that deletes a note. */
+  readonly delete: string;
+  /** The name of the control that adds a picture of the note's element. */
+  readonly addPicture: string;
+  /** The name of the control that removes a note's picture. */
+  readonly removePicture: string;
+  /** The text alternative of a note's picture. */
+  readonly picture: string;
+  /** Shown on a note whose change the host has not taken, when the host gave no word of its own. */
+  readonly pending: string;
+  /** Shown in the note box when no picture was taken, when the host gave no word of its own. */
+  readonly pictureFailed: string;
+  /** Shown on Send when the notes were not sent, when the host gave no word of its own. */
+  readonly sendFailed: string;
 };
 
 export type NotesPorts = {
   readonly notes: NotesPort;
   readonly labels: Labels;
-  /** The key of the page now shown, read when a note is made and whenever pins are placed. */
-  readonly page: () => string;
+  readonly page: PagesPort;
   /** Absent, there is no Send control. */
   readonly send?: SendPort;
   /** Absent, a note's context is empty. */
-  readonly describe?: (element: Element) => NoteContext;
+  readonly describe?: DescribePort;
   /** A picture of a region of the window. Absent, there is no picture control. */
-  readonly capture?: (region: Region) => Promise<Result<Blob, PortError>>;
+  readonly capture?: CapturePort;
 };

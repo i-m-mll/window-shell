@@ -1,13 +1,14 @@
 import { fingerprint, resolve } from './fingerprint';
 import { shieldOf } from './shield';
+import { createNotesStore, type StoreNote } from './store';
 import { css } from './style';
 import { keepOnTop } from './topLayer';
-import type { Fingerprint, Note, NoteId, NotesPorts } from './types';
+import type { Destination, Fingerprint, NoteId, NotesPorts, PortError, Region } from './types';
 
 /**
  * The notes layer: a rail of controls at the host's launcher, a highlight on the element under the pointer, a box for a
- * note's text at its element, and a numbered pin on the element of each note not yet sent that was made on the page now
- * shown.
+ * note's text and picture at its element, a numbered pin on the element of each note not yet sent that was made on the
+ * page now shown, the list of every note not yet sent, and the Send menu.
  *
  * Inactive, the layer draws and runs nothing; the shield checks each press against the launchers the host named.
  * Active, it hit-tests the pointer once a frame and places pins again only on a scroll in any container, a resize, a
@@ -36,6 +37,15 @@ const EDGE = 8;
 
 const ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
 const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+const LIST = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/>'
+  + '<path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>';
+const SEND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>';
+const CAMERA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0'
+  + ' 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>';
+const TRASH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'
+  + '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+/** How long a chosen note's element is waited for on the page just opened before its box opens without it. */
+const SEEK_TIME = 1000;
 
 type Anchor = {
   readonly element: Element;
@@ -43,10 +53,15 @@ type Anchor = {
   readonly clips: readonly Element[];
 };
 
-/** The note box: a new note on an element, or an existing note. */
+/**
+ * The note box: a new note on an element, or an existing note. `picture` is the picture the box shows; for an
+ * existing note it is undefined until the box's picture is changed.
+ */
 type Box =
-  | { readonly kind: 'new'; readonly element: Element; readonly target: Fingerprint }
-  | { readonly kind: 'edit'; readonly id: NoteId };
+  | { readonly kind: 'new'; readonly element: Element; readonly target: Fingerprint; picture: Blob | null }
+  | { readonly kind: 'edit'; readonly id: NoteId; picture: Blob | null | undefined };
+
+type Side = 'above' | 'below' | 'before' | 'after';
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
@@ -82,11 +97,16 @@ function place(node: HTMLElement, x: number, y: number): void {
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
+const refusalLabel = (error: PortError | null, fallback: string): string =>
+  error?.reason === 'refused' && error.label ? error.label : fallback;
+
 export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLayer {
   const view = doc.defaultView!;
   const { labels } = ports;
   const host = doc.createElement(HOST_TAG);
+  host.setAttribute('data-window-shell-capture', 'exclude');
   const root = host.attachShadow({ mode: 'open' });
+  const store = createNotesStore(ports.notes);
   const sheet = new view.CSSStyleSheet();
   sheet.replaceSync(css);
   root.adoptedStyleSheets = [sheet];
@@ -117,27 +137,53 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   field.setAttribute('aria-label', labels.note);
   field.placeholder = labels.note;
   const save = button('save', labels.save, ARROW_UP);
+  const addPicture = ports.capture ? button('add-picture', labels.addPicture, CAMERA) : null;
   const failure = element('p', 'failure');
   failure.setAttribute('role', 'alert');
   failure.hidden = true;
-  failure.textContent = labels.saveFailed;
-  row.append(field, save);
-  box.append(row, failure);
+  const figure = element('figure', 'picture');
+  figure.hidden = true;
+  const image = element('img', 'preview');
+  image.alt = labels.picture;
+  const removePicture = button('remove-picture', labels.removePicture, CROSS);
+  figure.append(image, removePicture);
+  row.append(field, ...(addPicture ? [addPicture] : []), save);
+  box.append(row, figure, failure);
   const rail = element('div', 'rail');
   rail.setAttribute('role', 'toolbar');
   const close = button('close', labels.close, CROSS);
-  rail.append(close);
-  root.append(highlight, pins, box, rail);
+  const listControl = button('list-control', labels.list, LIST);
+  listControl.setAttribute('aria-expanded', 'false');
+  const sendControl = ports.send ? button('send-control', labels.send, SEND) : null;
+  sendControl?.setAttribute('aria-haspopup', 'menu');
+  sendControl?.setAttribute('aria-expanded', 'false');
+  const sendFailure = element('p', 'send-failure');
+  sendFailure.setAttribute('role', 'alert');
+  sendFailure.hidden = true;
+  rail.append(close, listControl, ...(sendControl ? [sendControl, sendFailure] : []));
+  const panel = element('div', 'panel');
+  panel.hidden = true;
+  panel.setAttribute('role', 'list');
+  panel.setAttribute('aria-label', labels.list);
+  const menu = element('div', 'menu');
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', labels.send);
+  root.append(highlight, pins, box, rail, panel, menu);
 
   const launchers = new Set<Element>();
   const followers = new Set<(active: boolean) => void>();
   let pressed: Element | null = null;
   let active = false;
-  let notes: readonly Note[] = [];
+  let notes: readonly StoreNote[] = [];
   const anchors = new Map<NoteId, Anchor | null>();
   const pinOf = new Map<NoteId, HTMLButtonElement>();
   let open: Box | null = null;
-  let saving = false;
+  let previewUrl: string | null = null;
+  let railSide: Side = 'above';
+  /** The note chosen in the list, whose box opens once its page shows its element or the time is up. */
+  let seek: { id: NoteId; until: number } | null = null;
+  let sendBusy = false;
   let pointer: { x: number; y: number } | null = null;
   let hoverFrame = 0;
   let layoutFrame = 0;
@@ -169,13 +215,15 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   };
 
   /** The notes made on the page now shown. */
-  const shown = (): readonly Note[] => {
-    const page = ports.page();
-    return notes.filter((note) => note.page === page);
+  const shown = () => {
+    const page = ports.page.current();
+    return notes.flatMap(({ note }) => (note.page === page ? [note] : []));
   };
 
+  const entryOf = (id: NoteId) => notes.find((entry) => entry.note.id === id);
+
   /** Finds again the element of each shown note whose element is unknown or gone. */
-  const resolveAnchors = (current: readonly Note[]) => {
+  const resolveAnchors = (current: readonly { id: NoteId; target: Fingerprint }[]) => {
     for (const note of current) {
       const anchor = anchors.get(note.id);
       if (anchor?.element.isConnected) continue;
@@ -212,13 +260,25 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     const launcher = railLauncher();
     const at = launcher?.getBoundingClientRect() ?? new DOMRect(view.innerWidth - EDGE, view.innerHeight - EDGE, 0, 0);
     const room = { below: at.top, above: view.innerHeight - at.bottom, after: at.left, before: view.innerWidth - at.right };
-    const side = (Object.keys(room) as (keyof typeof room)[]).reduce((best, next) => (room[next] < room[best] ? next : best));
+    const side = (Object.keys(room) as Side[]).reduce((best, next) => (room[next] < room[best] ? next : best));
+    railSide = side;
     rail.dataset.axis = side === 'above' || side === 'below' ? 'row' : 'column';
     const width = rail.offsetWidth;
     const height = rail.offsetHeight;
     const x = side === 'before' ? at.left - GAP - width : side === 'after' ? at.right + GAP : at.left;
     const y = side === 'above' ? at.top - GAP - height : side === 'below' ? at.bottom + GAP : at.top;
     place(rail, clamp(x, EDGE, view.innerWidth - width - EDGE), clamp(y, EDGE, view.innerHeight - height - EDGE));
+    for (const node of [panel, menu]) if (!node.hidden) placeOutward(node);
+  };
+
+  /** Draws `node` beside the rail, on the side away from the launcher. */
+  const placeOutward = (node: HTMLElement) => {
+    const at = rail.getBoundingClientRect();
+    const width = node.offsetWidth;
+    const height = node.offsetHeight;
+    const x = railSide === 'before' ? at.left - GAP - width : railSide === 'after' ? at.right + GAP : at.left;
+    const y = railSide === 'above' ? at.top - GAP - height : railSide === 'below' ? at.bottom + GAP : at.top;
+    place(node, clamp(x, EDGE, view.innerWidth - width - EDGE), clamp(y, EDGE, view.innerHeight - height - EDGE));
   };
 
   const placePins = () => {
@@ -229,7 +289,8 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       const anchor = anchors.get(note.id);
       const rect = anchor ? visibleRect(anchor, view) : null;
       if (!rect) continue;
-      const pin = pinOf.get(note.id)!;
+      const pin = pinOf.get(note.id);
+      if (!pin) continue;
       place(pin, rect.right, rect.top);
       pin.setAttribute('aria-current', String(open?.kind === 'edit' && open.id === note.id));
       visible.add(note.id);
@@ -248,9 +309,27 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     place(highlight, rect.left, rect.top);
   };
 
+  /** Opens the box of the note chosen in the list once its page is shown and its element found, or its time is up. */
+  const seekNote = () => {
+    if (!seek) return;
+    const entry = entryOf(seek.id);
+    if (!entry) {
+      seek = null;
+      return;
+    }
+    if (entry.note.page !== ports.page.current()) return;
+    resolveAnchors([entry.note]);
+    const anchor = anchors.get(entry.note.id);
+    if (!anchor && Date.now() < seek.until) return;
+    seek = null;
+    anchor?.element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    openEdit(entry.note.id);
+  };
+
   const layout = () => {
     layoutFrame = 0;
     if (!active) return;
+    seekNote();
     placePins();
     placeBox();
     placeRail();
@@ -262,7 +341,7 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
 
   /** Numbers each note by its place among all the notes not yet sent. */
   const renderPins = () => {
-    const ids = new Set(notes.map((note) => note.id));
+    const ids = new Set(notes.map(({ note }) => note.id));
     for (const [id, pin] of pinOf) {
       if (ids.has(id)) continue;
       pin.remove();
@@ -271,7 +350,7 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       if (anchor) session?.resizes.unobserve(anchor.element);
       anchors.delete(id);
     }
-    notes.forEach((note, index) => {
+    notes.forEach(({ note, unsaved }, index) => {
       let pin = pinOf.get(note.id);
       if (!pin) {
         pin = element('button', 'pin');
@@ -282,25 +361,88 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       }
       pin.textContent = String(index + 1);
       pin.setAttribute('aria-label', labels.pin(index + 1));
+      if (unsaved) {
+        pin.dataset.unsaved = '';
+        pin.title = refusalLabel(unsaved, labels.pending);
+      } else {
+        delete pin.dataset.unsaved;
+        pin.removeAttribute('title');
+      }
       pins.append(pin);
     });
     if (open?.kind === 'edit' && !ids.has(open.id)) closeBox();
   };
 
-  const receive = (next: readonly Note[]) => {
-    notes = next;
+  /** The list of every note not yet sent: each chosen to go to its page and pin, or deleted. */
+  const renderList = () => {
+    if (sendControl) sendControl.disabled = sendBusy || notes.length === 0;
+    if (panel.hidden) return;
+    panel.replaceChildren(...notes.map(({ note, unsaved }, index) => {
+      const item = element('div', 'item');
+      item.setAttribute('role', 'listitem');
+      item.dataset.note = note.id;
+      const choose = element('button', 'choose');
+      choose.type = 'button';
+      const number = element('span', 'number');
+      number.textContent = String(index + 1);
+      const text = element('span', 'text');
+      text.textContent = note.text;
+      choose.append(number, text);
+      choose.addEventListener('click', () => chooseNote(note.id));
+      const remove = button('delete', labels.delete, TRASH);
+      remove.addEventListener('click', () => store.delete(note.id));
+      item.append(choose, remove);
+      if (unsaved) {
+        const mark = element('span', 'unsaved');
+        mark.textContent = refusalLabel(unsaved, labels.pending);
+        item.append(mark);
+      }
+      return item;
+    }));
+    placeOutward(panel);
+  };
+
+  const receive = () => {
+    notes = store.notes();
+    if (!active) return;
     renderPins();
+    renderList();
+    if (open?.kind === 'edit') showUnsaved(open.id);
     placePins();
+    seekNote();
+  };
+
+  const showFailure = (text: string | null) => {
+    failure.hidden = text === null;
+    failure.textContent = text ?? '';
+  };
+
+  const showUnsaved = (id: NoteId) => {
+    const unsaved = entryOf(id)?.unsaved ?? null;
+    showFailure(unsaved ? refusalLabel(unsaved, labels.pending) : null);
+  };
+
+  const showPicture = (picture: Blob | null) => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = picture ? URL.createObjectURL(picture) : null;
+    figure.hidden = !previewUrl;
+    if (previewUrl) image.src = previewUrl;
+    else image.removeAttribute('src');
+    placeBox();
   };
 
   const showBox = (next: Box, text: string) => {
     open = next;
-    saving = false;
-    field.disabled = false;
     field.value = text;
-    failure.hidden = true;
     save.disabled = !text.trim();
     box.hidden = false;
+    showPicture(next.picture ?? null);
+    if (next.kind === 'edit') {
+      showUnsaved(next.id);
+      void store.picture(next.id).then((picture) => {
+        if (open === next && next.picture === undefined) showPicture(picture);
+      });
+    } else showFailure(null);
     placeBox();
     placePins();
     field.focus({ preventScroll: true });
@@ -310,51 +452,150 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   const closeBox = () => {
     if (!open) return;
     open = null;
-    saving = false;
     box.hidden = true;
+    showPicture(null);
     shield.returnFocus(host);
     placePins();
   };
 
   const pick = (x: number, y: number) => {
+    closeMenu();
     const target = hitTest(x, y);
-    if (target) showBox({ kind: 'new', element: target, target: fingerprint(target) }, '');
+    if (target) showBox({ kind: 'new', element: target, target: fingerprint(target), picture: null }, '');
   };
 
   const openEdit = (id: NoteId) => {
-    const note = notes.find((candidate) => candidate.id === id);
-    if (active && note) showBox({ kind: 'edit', id }, note.text);
+    const entry = entryOf(id);
+    if (active && entry) showBox({ kind: 'edit', id, picture: undefined }, entry.note.text);
   };
 
-  const commit = async () => {
+  const chooseNote = (id: NoteId) => {
+    const entry = entryOf(id);
+    if (!entry) return;
+    panel.hidden = true;
+    listControl.setAttribute('aria-expanded', 'false');
+    seek = { id, until: Date.now() + SEEK_TIME };
+    view.setTimeout(scheduleLayout, SEEK_TIME);
+    if (entry.note.page !== ports.page.current()) ports.page.open(entry.note.page);
+    seekNote();
+  };
+
+  const commit = () => {
     const current = open;
     const text = field.value.trim();
-    if (!current || saving || !text) return;
-    saving = true;
-    field.disabled = true;
-    save.disabled = true;
-    failure.hidden = true;
-    const result = current.kind === 'new'
-      ? await ports.notes.create({
-        page: ports.page(), text, target: current.target, context: ports.describe?.(current.element) ?? {},
-      })
-      : await ports.notes.edit(current.id, text);
-    if (open !== current) return;
-    if (result.ok) {
-      if (current.kind === 'new' && current.element.isConnected && !anchors.get(result.value.id)) {
-        anchors.set(result.value.id, anchorElement(current.element));
-      }
-      closeBox();
-      return;
+    if (!current || !text) return;
+    if (current.kind === 'new') {
+      const id = crypto.randomUUID();
+      if (current.element.isConnected) anchors.set(id, anchorElement(current.element));
+      store.create({
+        id, page: ports.page.current(), text, target: current.target, context: ports.describe?.(current.element) ?? {},
+      }, current.picture);
+    } else {
+      store.edit(current.id, text);
+      if (current.picture !== undefined) store.setPicture(current.id, current.picture);
     }
-    saving = false;
-    field.disabled = false;
-    save.disabled = false;
-    failure.hidden = false;
-    field.focus({ preventScroll: true });
+    closeBox();
   };
 
-  field.addEventListener('input', () => { save.disabled = saving || !field.value.trim(); });
+  /** The visible region of the open box's element, or null. */
+  const boxRegion = (): Region | null => {
+    if (!open) return null;
+    const anchor = open.kind === 'new' ? anchorElement(open.element) : anchors.get(open.id);
+    const rect = anchor?.element.isConnected ? visibleRect(anchor, view) : null;
+    return rect && { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top };
+  };
+
+  const takePicture = async () => {
+    const current = open;
+    const region = boxRegion();
+    if (!current || !ports.capture) return;
+    if (!region) {
+      showFailure(labels.pictureFailed);
+      return;
+    }
+    addPicture!.disabled = true;
+    const result = await ports.capture(region);
+    addPicture!.disabled = false;
+    if (open !== current) return;
+    if (!result.ok) {
+      showFailure(refusalLabel(result.error, labels.pictureFailed));
+      return;
+    }
+    current.picture = result.value;
+    showFailure(null);
+    showPicture(result.value);
+  };
+
+  const togglePanel = () => {
+    closeMenu();
+    panel.hidden = !panel.hidden;
+    listControl.setAttribute('aria-expanded', String(!panel.hidden));
+    renderList();
+  };
+
+  const closeMenu = () => {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    sendControl?.setAttribute('aria-expanded', 'false');
+  };
+
+  const showSendFailure = (error: PortError | null) => {
+    sendFailure.hidden = error === null;
+    sendFailure.textContent = error ? refusalLabel(error, labels.sendFailed) : '';
+    if (sendControl) {
+      if (error) sendControl.dataset.refused = '';
+      else delete sendControl.dataset.refused;
+    }
+    placeRail();
+  };
+
+  const openMenu = async () => {
+    const send = ports.send;
+    if (!send || !sendControl) return;
+    if (!menu.hidden) {
+      closeMenu();
+      return;
+    }
+    panel.hidden = true;
+    listControl.setAttribute('aria-expanded', 'false');
+    menu.replaceChildren();
+    menu.hidden = false;
+    sendControl.setAttribute('aria-expanded', 'true');
+    placeOutward(menu);
+    const result = await send.destinations();
+    if (menu.hidden) return;
+    if (!result.ok) {
+      closeMenu();
+      showSendFailure(result.error);
+      return;
+    }
+    menu.replaceChildren(...result.value.map((destination) => {
+      const item = element('button', 'destination');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = destination.label;
+      item.addEventListener('click', () => void sendTo(destination));
+      return item;
+    }));
+    placeOutward(menu);
+  };
+
+  const sendTo = async (destination: Destination) => {
+    const send = ports.send;
+    if (!send || sendBusy) return;
+    closeMenu();
+    sendBusy = true;
+    renderList();
+    await store.settled();
+    const ids = store.notes().map(({ note }) => note.id);
+    const result = ids.length ? await send.send(destination.id, ids) : null;
+    sendBusy = false;
+    if (result?.ok) store.sent(ids);
+    showSendFailure(result && !result.ok ? result.error : null);
+    renderList();
+  };
+
+  field.addEventListener('input', () => { save.disabled = !field.value.trim(); });
   field.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
     if (event.key === 'Escape') {
@@ -365,8 +606,17 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       void commit();
     }
   });
-  save.addEventListener('click', () => void commit());
+  save.addEventListener('click', () => commit());
+  addPicture?.addEventListener('click', () => void takePicture());
+  removePicture.addEventListener('click', () => {
+    if (!open) return;
+    open.picture = null;
+    showPicture(null);
+  });
   close.addEventListener('click', () => deactivate());
+  listControl.addEventListener('click', () => togglePanel());
+  sendControl?.addEventListener('click', () => void openMenu());
+  const stopStore = store.subscribe(receive);
   /** A press on the layer takes no focus, except in the note's field. */
   root.addEventListener('mousedown', (event) => {
     if (event.target !== field) event.preventDefault();
@@ -391,11 +641,7 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     mutations.observe(doc.body, { subtree: true, childList: true, attributes: true, characterData: true });
     const resizes = new ResizeObserver(scheduleLayout);
     resizes.observe(doc.documentElement);
-    let followed = false;
-    const stopFollowing = ports.notes.follow((next) => {
-      followed = true;
-      receive(next);
-    });
+    const stopFollowing = store.follow();
     const stopTop = keepOnTop(host);
     session = {
       controller, mutations, resizes,
@@ -405,16 +651,18 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       },
     };
     for (const launcher of launchers) resizes.observe(launcher);
+    receive();
     placeRail();
-    void ports.notes.list().then((result) => {
-      if (result.ok && !followed && !controller.signal.aborted) receive(result.value);
-    });
     announce();
   }
 
   function deactivate() {
     if (!active) return;
     closeBox();
+    closeMenu();
+    panel.hidden = true;
+    listControl.setAttribute('aria-expanded', 'false');
+    seek = null;
     active = false;
     if (session) {
       session.controller.abort();
@@ -463,6 +711,8 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     },
     unmount() {
       deactivate();
+      stopStore();
+      store.close();
       detach();
       followers.clear();
       launchers.clear();
