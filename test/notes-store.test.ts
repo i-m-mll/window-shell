@@ -189,6 +189,18 @@ for (const [name, engine] of engines) {
       await context.close();
     }, 30_000);
 
+    test('Send with one destination sends at once, without a menu', async () => {
+      await fresh();
+      const page = await open('?send&one');
+      await activate(page);
+      await noteOn(page, '#node', 'one');
+      await sendControl(page).click();
+      await page.waitForFunction(() => window.sent.length === 1);
+      expect(await page.evaluate(() => window.sent[0]?.destination)).toBe('inbox');
+      expect(await page.locator(`${LAYER} .menu [role=menuitem]`).count()).toBe(0);
+      await context.close();
+    }, 30_000);
+
     test('Send lists the destinations and sends the unsent notes once; a refusal keeps them and is stated on Send', async () => {
       await fresh();
       const without = await open();
