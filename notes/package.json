@@ -1,0 +1,10 @@
+{
+  "name": "@window-shell/notes",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./index.ts",
+    "./memory": "./memory.ts"
+  }
+}
