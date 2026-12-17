@@ -213,6 +213,26 @@ for (const [name, engine] of engines) {
       await close();
     }, 30_000);
 
+    test('a gone element\'s pin is not drawn on another element that only shares its text', async () => {
+      await open();
+      await page.evaluate(() => {
+        const item = Object.assign(document.createElement('div'), { id: 'gone', className: 'palette-item', textContent: 'New Step' });
+        item.setAttribute('role', 'option');
+        item.setAttribute('data-value', 'newStep');
+        document.querySelector('main')!.append(item);
+      });
+      await activate(page);
+      await noteOn(page, '#gone', 'palette item');
+      expect(await pinIsOn(page, 1, '#gone')).toBe(true);
+      await page.evaluate(() => {
+        document.getElementById('gone')!.remove();
+        document.querySelector('section')!.prepend(Object.assign(document.createElement('div'), { textContent: 'New Step' }));
+      });
+      await frames(page, 3);
+      expect(await pin(page, 1).isVisible()).toBe(false);
+      await close();
+    }, 30_000);
+
     test('an element shown only while the pointer is over its parent can be annotated', async () => {
       await open();
       await activate(page);
