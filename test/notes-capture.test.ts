@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { shellCapturePort } from '../notes';
+import { shellCapturePort } from '../notes/capture';
 
 /** The page's half of a shell's capture: what the layer's `capture` port answers for each way the shell answers. */
 
