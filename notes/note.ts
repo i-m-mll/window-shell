@@ -1,7 +1,9 @@
 /**
- * A note, its validation and the text form agents read. This module has no DOM and imports nothing, so a daemon, a
- * relay Worker and the layer all import it, and it is the one place the text form lives.
+ * A note, its validation and the text form agents read. This module has no DOM and imports only the picture limits, so
+ * a daemon, a relay Worker and the layer all import it, and it is the one place the text form lives.
  */
+
+export { PICTURE_MAX_BYTES, PICTURE_MAX_PIXELS } from './limits';
 
 export type Result<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 
