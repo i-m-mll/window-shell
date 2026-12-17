@@ -1,29 +1,33 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { chromium, webkit, type Browser, type BrowserType, type Page } from 'playwright';
+import bare from '../notes/demo/bare.html';
 import demo from '../notes/demo/index.html';
 
 /** The notes layer on the demo page, in real browser engines: what the page sees, and where the pins are. */
 
 let server: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
-  server = Bun.serve({ port: 0, routes: { '/': demo }, development: false });
+  server = Bun.serve({ port: 0, routes: { '/': demo, '/bare': bare }, development: false });
 });
 afterAll(() => server.stop(true));
 
 const LAYER = 'window-shell-notes';
-const launcher = (page: Page) => page.locator(`${LAYER} .launcher`);
+const LAUNCHER = '#notes-launcher';
+const layerHost = (page: Page) => page.locator(LAYER);
+const rail = (page: Page) => page.locator(`${LAYER} .rail`);
 const highlight = (page: Page) => page.locator(`${LAYER} .highlight`);
 const box = (page: Page) => page.locator(`${LAYER} .box`);
 const field = (page: Page) => page.locator(`${LAYER} textarea`);
 const pin = (page: Page, number: number) => page.locator(`${LAYER} .pin`, { hasText: new RegExp(`^${number}$`) });
-const visiblePins = (page: Page) => page.locator(`${LAYER} .pin:visible`);
 const pageEvents = (page: Page) => page.evaluate(() => window.pageEvents.length);
 const noteTexts = (page: Page) => page.evaluate(() => window.notes.notes.map((note) => note.text));
+const isActive = (page: Page) => page.evaluate(() => window.layer.active);
 /** Waits until the note box is open with `text`; a press on the layer acts in the task after the click. */
 const fieldHolds = (page: Page, text: string) => page.waitForFunction((text) => {
   const node = document.querySelector('window-shell-notes')?.shadowRoot?.querySelector('textarea');
   return node?.value === text && node.checkVisibility();
 }, text);
+const activeIs = (page: Page, state: boolean) => page.waitForFunction((state) => window.layer.active === state, state);
 const frames = (page: Page, count: number) => page.evaluate((count) => new Promise<void>((done) => {
   let left = count;
   const step = () => (--left <= 0 ? done() : requestAnimationFrame(step));
@@ -41,8 +45,8 @@ async function pinIsOn(page: Page, number: number, selector: string): Promise<bo
 }
 
 async function activate(page: Page) {
-  await launcher(page).click();
-  await page.locator(`${LAYER} .launcher[aria-pressed=true]`).waitFor();
+  await page.click(LAUNCHER);
+  await activeIs(page, true);
 }
 
 async function noteOn(page: Page, selector: string, text: string) {
@@ -61,24 +65,30 @@ for (const [name, engine] of engines) {
     beforeAll(async () => { browser = await engine.launch(); });
     afterAll(async () => { await browser.close(); });
 
-    const open = async (query = '') => {
+    const open = async (path = '/') => {
       page = await browser.newPage({ viewport: { width: 900, height: 700 } });
-      await page.goto(`${server.url}${query}`);
-      if (!query) await launcher(page).waitFor();
+      await page.goto(new URL(path, server.url).href);
+      if (path === '/') await page.waitForFunction(() => window.layer !== undefined);
     };
     const close = () => page.close();
 
-    test('annotating an open menu leaves it open, unseen by the page; Escape cancels and then deactivates', async () => {
+    test('the launcher and the layer leave an open menu open and unseen; Escape cancels, then deactivates', async () => {
       await open();
+      expect(await layerHost(page).count()).toBe(0);
       await page.click('#menu-button');
       const before = await pageEvents(page);
+      const focused = await page.evaluate(() => document.activeElement?.id);
 
       await activate(page);
+      await rail(page).waitFor({ state: 'visible' });
+      const at = (await page.locator(LAUNCHER).boundingBox())!;
+      const drawn = (await rail(page).boundingBox())!;
+      expect(drawn.y).toBeGreaterThanOrEqual(at.y + at.height);
+      expect(drawn.y - (at.y + at.height)).toBeLessThan(16);
+
       await page.hover('[data-testid=rename]');
       await highlight(page).waitFor({ state: 'visible' });
-      const item = await page.locator('[data-testid=rename]').boundingBox();
-      const lit = await highlight(page).boundingBox();
-      expect(lit).toEqual(item);
+      expect(await highlight(page).boundingBox()).toEqual(await page.locator('[data-testid=rename]').boundingBox());
 
       await noteOn(page, '[data-testid=rename]', 'Rename is unclear');
       await pin(page, 1).waitFor({ state: 'visible' });
@@ -104,16 +114,24 @@ for (const [name, engine] of engines) {
       expect(await noteTexts(page)).toEqual(['Rename is unclear at all']);
 
       await page.keyboard.press('Escape');
-      await page.locator(`${LAYER} .launcher[aria-pressed=false]`).waitFor();
-      expect(await visiblePins(page).count()).toBe(0);
+      await activeIs(page, false);
+      expect(await layerHost(page).count()).toBe(0);
+
+      await activate(page);
+      await page.click(`${LAYER} .close`);
+      await activeIs(page, false);
+      await activate(page);
+      await page.click(LAUNCHER);
+      await activeIs(page, false);
 
       expect(await page.locator('#menu').isVisible()).toBe(true);
       expect(await page.evaluate(() => window.menuActions)).toEqual([]);
-      expect(await pageEvents(page)).toBe(before);
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe(focused);
+      expect(await page.evaluate((from) => window.pageEvents.slice(from), before)).toEqual([]);
 
       await page.hover('#menu-button');
       await frames(page, 2);
-      expect(await highlight(page).isVisible()).toBe(false);
+      expect(await layerHost(page).count()).toBe(0);
       await close();
     }, 30_000);
 
@@ -127,23 +145,25 @@ for (const [name, engine] of engines) {
       await noteOn(page, '#combo-options li:nth-child(2)', 'Banana should come first');
       await pin(page, 1).waitFor({ state: 'visible' });
       await page.keyboard.press('Escape');
-      await page.locator(`${LAYER} .launcher[aria-pressed=false]`).waitFor();
+      await activeIs(page, false);
 
-      await page.locator('#combo-options').waitFor({ state: 'visible' });
+      expect(await page.locator('#combo-options').isVisible()).toBe(true);
       expect(await page.evaluate(() => document.activeElement?.id)).toBe('combo');
       expect(await page.locator('#combo').inputValue()).toBe('');
-      expect(await pageEvents(page)).toBe(before);
+      expect(await page.evaluate((from) => window.pageEvents.slice(from), before)).toEqual([]);
 
       await page.keyboard.type('a');
       expect(await page.locator('#combo').inputValue()).toBe('a');
       await close();
     }, 30_000);
 
-    test('pins follow their elements through re-render, scroll and resize; a note whose element is gone keeps no pin', async () => {
+    test('pins follow their elements through re-render, scroll, resize, pan, zoom and transition; a gone element keeps no pin', async () => {
       await open();
       await activate(page);
       await noteOn(page, '#list li:nth-child(2)', 'second');
       await noteOn(page, '#list li:nth-child(5)', 'fifth');
+      await noteOn(page, '#node', 'node');
+      await noteOn(page, '#mover', 'mover');
       expect(await pinIsOn(page, 1, '#list li:nth-child(2)')).toBe(true);
       expect(await pinIsOn(page, 2, '#list li:nth-child(5)')).toBe(true);
 
@@ -156,19 +176,73 @@ for (const [name, engine] of engines) {
       await frames(page, 2);
       expect(await pinIsOn(page, 2, '#list li:nth-child(5)')).toBe(true);
       expect(await pin(page, 1).isVisible()).toBe(false);
-
       await page.evaluate(() => { document.getElementById('list')!.scrollTop = 0; });
-      await page.setViewportSize({ width: 700, height: 600 });
-      await page.evaluate(() => { document.body.style.marginLeft = '120px'; });
+
+      await page.evaluate(() => { document.getElementById('canvas')!.style.transform = 'translate(30px, 20px) scale(1.5)'; });
+      await frames(page, 2);
+      expect(await pinIsOn(page, 3, '#node')).toBe(true);
+
+      await page.evaluate(() => new Promise<void>((done) => {
+        const mover = document.getElementById('mover')!;
+        mover.addEventListener('transitionend', () => done(), { once: true });
+        mover.classList.add('moved');
+      }));
+      await frames(page, 2);
+      expect(await pinIsOn(page, 4, '#mover')).toBe(true);
+
+      await page.setViewportSize({ width: 920, height: 600 });
+      await page.evaluate(() => { document.querySelector('main')!.style.paddingLeft = '40px'; });
       await frames(page, 3);
       expect(await pinIsOn(page, 1, '#list li:nth-child(2)')).toBe(true);
-      expect(await pinIsOn(page, 2, '#list li:nth-child(5)')).toBe(true);
+      expect(await pinIsOn(page, 3, '#node')).toBe(true);
 
       await page.evaluate(() => window.renderList(3));
       await frames(page, 2);
       expect(await pinIsOn(page, 1, '#list li:nth-child(2)')).toBe(true);
       expect(await pin(page, 2).isVisible()).toBe(false);
-      expect(await noteTexts(page)).toEqual(['second', 'fifth']);
+      expect(await noteTexts(page)).toEqual(['second', 'fifth', 'node', 'mover']);
+      await close();
+    }, 30_000);
+
+    test('an element shown only while the pointer is over its parent can be annotated', async () => {
+      await open();
+      await activate(page);
+      await page.hover('#card');
+      await page.locator('#card-action').waitFor({ state: 'visible' });
+      await noteOn(page, '#card-action', 'Edit is hidden');
+      expect(await pinIsOn(page, 1, '#card-action')).toBe(true);
+      expect(await page.evaluate(() => window.pageEvents.filter((entry) => entry.includes('card-action')))).toEqual([]);
+      await close();
+    }, 30_000);
+
+    test('in an open modal dialog the picker, box and pins work and the dialog stays open', async () => {
+      await open();
+      await activate(page);
+      await page.evaluate(() => (document.getElementById('modal') as HTMLDialogElement).showModal());
+      const before = await pageEvents(page);
+      await page.hover('#modal-text');
+      await highlight(page).waitFor({ state: 'visible' });
+      await noteOn(page, '#modal-text', 'Dialog text');
+      await pin(page, 1).waitFor({ state: 'visible' });
+      expect(await pinIsOn(page, 1, '#modal-text')).toBe(true);
+      await page.keyboard.press('Escape');
+      await activeIs(page, false);
+      expect(await page.evaluate(() => (document.getElementById('modal') as HTMLDialogElement).open)).toBe(true);
+      expect(await page.evaluate((from) => window.pageEvents.slice(from), before)).toEqual([]);
+      await close();
+    }, 30_000);
+
+    test('a note\'s pin shows only on the page it was made on', async () => {
+      await open();
+      await activate(page);
+      await noteOn(page, '#node', 'home');
+      await page.evaluate(() => { location.hash = '#other'; });
+      await frames(page, 3);
+      expect(await pin(page, 1).isVisible()).toBe(false);
+      await page.evaluate(() => { location.hash = ''; });
+      await frames(page, 3);
+      expect(await pinIsOn(page, 1, '#node')).toBe(true);
+      expect(await page.evaluate(() => window.notes.notes.map((note) => note.page))).toEqual(['#home']);
       await close();
     }, 30_000);
 
@@ -182,7 +256,7 @@ for (const [name, engine] of engines) {
         await page.click('#list li:nth-child(3)');
         return page.evaluate(() => [window.pageEvents, window.menuActions]);
       };
-      await open('?layer=off');
+      await open('/bare');
       const without = await script();
       await close();
       await open();
@@ -191,14 +265,14 @@ for (const [name, engine] of engines) {
       expect(withLayer).toEqual(without);
     }, 30_000);
 
-    test('inactive, the layer has no page listeners; active, a hover is one hit test a frame and still pins are not placed again', async () => {
+    test('inactive, the layer adds no listener and no element; active, a hover is one hit test a frame and still pins are not placed again', async () => {
       const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
       await context.addInitScript(() => {
         const calls = { listeners: [] as string[], hits: 0, rects: 0 };
         (window as unknown as { calls: typeof calls }).calls = calls;
         const add = EventTarget.prototype.addEventListener;
         EventTarget.prototype.addEventListener = function (this: EventTarget, type: string, ...rest: never[]) {
-          if (this === window || this === document) calls.listeners.push(type);
+          if (this === window || this === document) calls.listeners.push(`${this === window ? 'window' : 'document'}:${type}`);
           return add.call(this, type, ...rest);
         } as typeof add;
         const hit = Document.prototype.elementFromPoint;
@@ -213,14 +287,24 @@ for (const [name, engine] of engines) {
         };
       });
       page = await context.newPage();
-      const calls = () => page.evaluate(() => (window as unknown as { calls: { listeners: string[]; hits: number; rects: number } }).calls);
+      type Calls = { listeners: string[]; hits: number; rects: number };
+      const calls = () => page.evaluate(() => (window as unknown as { calls: Calls }).calls);
 
-      await page.goto(`${server.url}?layer=off`);
-      const pageOwn = (await calls()).listeners;
-      await page.goto(`${server.url}`);
-      await launcher(page).waitFor();
-      const added = (await calls()).listeners.slice(pageOwn.length).filter((type) => !pageOwn.includes(type));
-      expect(added.filter((type) => /pointer|mouse|click|key|focus|blur|touch|scroll|resize|input/.test(type))).toEqual([]);
+      await page.goto(new URL('/bare', server.url).href);
+      /** The listeners added before Playwright adds its own. */
+      const added = async () => {
+        const listeners = (await calls()).listeners;
+        const playwright = listeners.indexOf('window:__playwright_global_listeners_check__');
+        return playwright < 0 ? listeners : listeners.slice(0, playwright);
+      };
+      const pageOwn = await added();
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => window.layer !== undefined);
+      const withLayer = await added();
+      const shieldOwn = withLayer.slice(0, withLayer.length - pageOwn.length);
+      expect(withLayer.slice(shieldOwn.length)).toEqual(pageOwn);
+      expect(shieldOwn.every((entry) => entry.startsWith('window:'))).toBe(true);
+      expect(await layerHost(page).count()).toBe(0);
 
       await activate(page);
       await noteOn(page, '#list li:nth-child(2)', 'second');

@@ -35,6 +35,8 @@ export type NoteId = string;
 /** A note on a page element that has not been sent. */
 export type Note = {
   readonly id: NoteId;
+  /** The host's key for where the note was made; its pin shows only there. */
+  readonly page: string;
   readonly text: string;
   readonly target: Fingerprint;
   readonly context: NoteContext;
@@ -68,8 +70,8 @@ export type Region = { readonly x: number; readonly y: number; readonly width: n
 
 /** Every word the layer shows. The layer has no text of its own. */
 export type Labels = {
-  /** The name of the launcher, which turns the layer on and off. */
-  readonly launcher: string;
+  /** The name of the rail's control that turns the layer off. */
+  readonly close: string;
   /** The name and placeholder of a note's text field. */
   readonly note: string;
   /** The name of the control that saves a note. */
@@ -83,6 +85,8 @@ export type Labels = {
 export type NotesPorts = {
   readonly notes: NotesPort;
   readonly labels: Labels;
+  /** The key of the page now shown, read when a note is made and whenever pins are placed. */
+  readonly page: () => string;
   /** Absent, there is no Send control. */
   readonly send?: SendPort;
   /** Absent, a note's context is empty. */

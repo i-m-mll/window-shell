@@ -107,23 +107,34 @@ button { font: inherit; color: inherit; }
   font-size: var(--text-sm, 12px);
 }
 
-.launcher {
+.rail {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: var(--space-1, 4px);
+  padding: var(--space-1, 4px);
   border: 1px solid var(--notes-border);
-  border-radius: 18px;
+  border-radius: var(--notes-radius);
   background: var(--notes-surface);
   box-shadow: var(--notes-shadow);
+}
+
+.rail[data-axis='column'] { flex-direction: column; }
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md, 6px);
+  background: transparent;
   cursor: pointer;
 }
 
-.launcher[aria-pressed='true'] { background: var(--notes-accent); color: #fff; border-color: transparent; }
+.close:hover { background: var(--surface-hover, rgba(255, 255, 255, 0.06)); }
 
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 `;

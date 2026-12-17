@@ -1,38 +1,5 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Notes layer</title>
-  <style>
-    body { font: 14px system-ui, sans-serif; margin: 24px; background: #181818; color: #e6edf3; }
-    section { margin-block: 16px; position: relative; }
-    .menu { position: absolute; top: 32px; left: 0; display: flex; flex-direction: column; background: #222; border: 1px solid #444; z-index: 10; }
-    .menu button, .options li { all: unset; padding: 6px 12px; cursor: default; }
-    .menu button:hover, .options li:hover { background: #333; }
-    .options { list-style: none; margin: 0; padding: 0; position: absolute; background: #222; border: 1px solid #444; width: 200px; }
-    .scroller { height: 160px; width: 240px; overflow: auto; border: 1px solid #444; margin: 0; padding: 0; list-style: none; }
-    .scroller li { padding: 6px 12px; }
-  </style>
-</head>
-<body>
-  <section>
-    <button id="menu-button" aria-haspopup="menu">Actions</button>
-    <div id="menu" class="menu" role="menu" hidden>
-      <button role="menuitem" data-testid="rename">Rename</button>
-      <button role="menuitem" data-testid="archive">Archive</button>
-    </div>
-  </section>
-  <section style="margin-top: 96px">
-    <input id="combo" role="combobox" aria-controls="combo-options" aria-expanded="false" placeholder="Fruit">
-    <ul id="combo-options" class="options" role="listbox" hidden>
-      <li role="option">Apple</li>
-      <li role="option">Banana</li>
-      <li role="option">Cherry</li>
-    </ul>
-  </section>
-  <section style="margin-top: 120px">
-    <ul id="list" class="scroller"></ul>
-  </section>
-  <script type="module" src="./demo.ts"></script>
-</body>
+<head><meta charset="utf-8"><title>Notes layer</title><link rel="stylesheet" href="./page.css"></head>
+<body><script type="module" src="./entry.ts"></script></body>
 </html>

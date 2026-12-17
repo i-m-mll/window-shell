@@ -1,15 +1,21 @@
 /**
- * Keeps the page from seeing anything done to the notes layer. An event that belongs to the layer is delivered inside
- * the layer and nowhere else, so using the layer is never seen by the page as a press outside, a loss of focus or a
- * key press, and the page's open menus, popovers and comboboxes stay as they are. While the layer picks, a press on the
- * page is the layer's too: the page sees none of it and the element's own action does not run.
+ * Keeps the page from seeing anything done to a notes layer. A host imports this entry first in its page's entry: it
+ * adds its window capture listeners when it is evaluated, so they run before every listener the page adds, and the
+ * rest of the layer can load later. It registers once per window however many copies load. With no layer attached it
+ * passes every event.
  *
- * A window capture listener per shielded type stops such an event before any page listener at the document or below
- * runs, then dispatches a non-composed copy on its innermost target, which runs the layer's own handlers and stops at
- * its shadow root; the original still performs the default action. A click is cancelled and its copy dispatched in the
- * next task, where it alone performs the activation. Focus moving from a page element into the layer is hidden from the
- * page; when the layer hands focus back to that element, the page sees nothing either. A key whose press the layer took
- * keeps its release and repeat from the page wherever focus has gone since.
+ * An event that belongs to a layer is delivered inside that layer and nowhere else, so using the layer is never seen by
+ * the page as a press outside, a loss of focus or a key press, and the page's open menus, popovers and comboboxes stay
+ * as they are. A press on a launcher the host named toggles its layer and is kept from the page. While a layer picks, a
+ * press on the page is the layer's too: the page sees none of it and the element's own action does not run. Pointer
+ * movement and the wheel always reach the page.
+ *
+ * Each shielded event is stopped before any page listener runs, and a non-composed copy is dispatched on its innermost
+ * target, which runs the layer's own handlers and stops at its shadow root; the original still performs the default
+ * action. A click is cancelled and its copy dispatched in the next task, where it alone performs the activation. Focus
+ * moving from a page element into a layer is hidden from the page; when the layer hands focus back to that element, the
+ * page sees nothing either. A key whose press a layer took keeps its repeat and release from the page wherever focus
+ * has gone since.
  *
  * Adapted from Mandible's `notesShield.ts`.
  */
@@ -24,21 +30,30 @@ const INPUT_TYPES = [
 ] as const;
 const FOCUS_TYPES = ['focus', 'focusin', 'blur', 'focusout'] as const;
 
-export type ShieldHandlers = {
+/** The window's shield, shared by every copy of this module that loads into it. */
+const KEY = Symbol.for('window-shell.notes.shield/1');
+
+/** What a layer tells the shield. */
+export type ShieldClient = {
+  /** The layer's shadow host while the layer is drawn, else null. */
+  readonly host: () => HTMLElement | null;
+  /** The host's buttons that toggle the layer. */
+  readonly launchers: ReadonlySet<Element>;
+  /** Whether a press on the page is the layer's. */
+  readonly picking: () => boolean;
   /** A click on a page element while the layer picks; the page saw none of the press. */
   readonly pick: (event: MouseEvent) => void;
   /** Escape pressed on the page while the layer picks; the page did not see it. */
   readonly escape: () => void;
+  /** A click on `launcher`, one of the launchers; the page saw none of the press. */
+  readonly toggle: (launcher: Element) => void;
 };
 
 export type Shield = {
-  /** Starts shielding; a press on the page is the layer's only while `picking`. */
-  install(): void;
-  uninstall(): void;
-  readonly installed: boolean;
-  picking: boolean;
-  /** Moves focus out of the layer to the page element it came from, unseen by the page, or to nothing. */
-  returnFocus(): void;
+  /** Shields `client` until the returned function is called. */
+  attach(client: ShieldClient): () => void;
+  /** Moves focus out of `host` to the page element it came from, unseen by the page, or to nothing. */
+  returnFocus(host: HTMLElement): void;
 };
 
 /** A copy of `event` with every field it carries, overridden by `init`. */
@@ -53,25 +68,39 @@ function keyOf(event: KeyboardEvent): string {
   return event.code || event.key;
 }
 
-export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shield {
+function createShield(view: Window): Shield {
+  const clients = new Set<ShieldClient>();
   const own = new WeakSet<Event>();
-  /** The page element focus left for the layer, whose loss of focus the page has not seen. */
+  /** The page element focus left for a layer, whose loss of focus the page has not seen. */
   let withheld: Element | null = null;
-  /** The page element focus is arriving at from the layer, and the page element the page last saw focused. */
+  /** The page element focus is arriving at from a layer, and the page element the page last saw focused. */
   let arriving: { element: Element; from: Element | null } | null = null;
-  /** Keys whose press the layer took, whose repeat and release the page must not see either. */
+  /** Keys whose press a layer took, whose repeat and release the page must not see either. */
   const swallowed = new Set<string>();
-  let controller: AbortController | null = null;
-  /** Uninstalling waits for the release of every key whose press the layer took. */
-  let closing = false;
 
-  const inLayer = (node: EventTarget | null | undefined): boolean => {
+  const layerOf = (node: EventTarget | null | undefined): ShieldClient | null => {
+    if (!clients.size) return null;
     let current: Node | null = node instanceof Node ? node : null;
     while (current) {
-      if (current === host) return true;
+      for (const client of clients) if (current === client.host()) return client;
       current = current instanceof ShadowRoot ? current.host : current.parentNode;
     }
-    return false;
+    return null;
+  };
+
+  const launcherOf = (event: Event): { client: ShieldClient; launcher: Element } | null => {
+    for (const client of clients) {
+      if (!client.launchers.size) continue;
+      for (const node of event.composedPath()) {
+        if (node instanceof Element && client.launchers.has(node)) return { client, launcher: node };
+      }
+    }
+    return null;
+  };
+
+  const picker = (): ShieldClient | null => {
+    for (const client of clients) if (client.picking()) return client;
+    return null;
   };
 
   const dispatch = (target: EventTarget, event: Event): void => {
@@ -96,9 +125,16 @@ export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shiel
     dispatch(origin, copy);
   };
 
+  /** Keeps a press from the page. A touch is not cancelled, so that it still makes the click the layer acts on. */
+  const take = (event: Event): void => {
+    event.stopImmediatePropagation();
+    if (event.cancelable && !event.type.startsWith('touch')) event.preventDefault();
+  };
+
   const onPointer = (event: Event): void => {
+    if (!clients.size) return;
     const origin = event.composedPath()[0];
-    if (inLayer(origin)) {
+    if (layerOf(origin)) {
       event.stopImmediatePropagation();
       if (event.type !== 'click') {
         deliver(event, origin);
@@ -111,77 +147,71 @@ export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shiel
       setTimeout(() => dispatch(origin, copy));
       return;
     }
-    if (!shield.picking) return;
-    event.stopImmediatePropagation();
-    if (event.cancelable) event.preventDefault();
-    if (event.type === 'click' && (event as MouseEvent).button === 0) handlers.pick(event as MouseEvent);
+    const launched = launcherOf(event);
+    if (launched) {
+      take(event);
+      if (event.type === 'click' && (event as MouseEvent).button === 0) launched.client.toggle(launched.launcher);
+      return;
+    }
+    const picking = picker();
+    if (!picking) return;
+    take(event);
+    if (event.type === 'click' && (event as MouseEvent).button === 0) picking.pick(event as MouseEvent);
   };
 
   const onKey = (event: Event): void => {
     const key = event as KeyboardEvent;
     const origin = event.composedPath()[0];
-    if (inLayer(origin)) {
+    if (layerOf(origin)) {
       event.stopImmediatePropagation();
       if (event.type === 'keydown') swallowed.add(keyOf(key));
-      else if (event.type === 'keyup') release(keyOf(key));
+      else if (event.type === 'keyup') swallowed.delete(keyOf(key));
       deliver(event, origin);
       return;
     }
     if (swallowed.has(keyOf(key))) {
       event.stopImmediatePropagation();
-      if (event.type === 'keyup') release(keyOf(key));
+      if (event.type === 'keyup') swallowed.delete(keyOf(key));
       return;
     }
-    if (shield.picking && event.type === 'keydown' && key.key === 'Escape' && !key.isComposing) {
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      swallowed.add(keyOf(key));
-      handlers.escape();
-    }
-  };
-
-  const release = (key: string): void => {
-    swallowed.delete(key);
-    if (closing && swallowed.size === 0) stop();
-  };
-
-  const stop = (): void => {
-    controller?.abort();
-    controller = null;
-    closing = false;
-    withheld = null;
-    arriving = null;
+    if (event.type !== 'keydown' || key.key !== 'Escape' || key.isComposing) return;
+    const picking = picker();
+    if (!picking) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    swallowed.add(keyOf(key));
+    picking.escape();
   };
 
   const onInput = (event: Event): void => {
     const origin = event.composedPath()[0];
-    if (!inLayer(origin)) return;
+    if (!layerOf(origin)) return;
     event.stopImmediatePropagation();
     deliver(event, origin);
   };
 
-  /** The page sees `left` lose focus to `to`, as it would have when focus first left it for the layer. */
+  /** The page sees `left` lose focus to `to`, as it would have when focus first left it for a layer. */
   const releaseWithheld = (to: Element): Element | null => {
     const left = withheld;
     withheld = null;
     if (!left?.isConnected) return null;
-    const view = host.ownerDocument.defaultView;
     dispatch(left, new FocusEvent('blur', { composed: true, relatedTarget: to, view }));
     dispatch(left, new FocusEvent('focusout', { bubbles: true, composed: true, relatedTarget: to, view }));
     return left;
   };
 
   const onFocus = (event: Event): void => {
+    if (!clients.size && !withheld && !arriving) return;
     const origin = event.composedPath()[0];
     const related = (event as FocusEvent).relatedTarget;
-    if (inLayer(origin)) {
+    if (layerOf(origin)) {
       event.stopImmediatePropagation();
       deliver(event, origin);
       return;
     }
     if (!(origin instanceof Element)) return;
     if (event.type === 'blur' || event.type === 'focusout') {
-      if (!inLayer(related)) return;
+      if (!layerOf(related)) return;
       event.stopImmediatePropagation();
       withheld = origin;
       return;
@@ -192,7 +222,7 @@ export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shiel
       return;
     }
     if (arriving?.element !== origin) {
-      if (!withheld && !inLayer(related)) return;
+      if (!withheld && !layerOf(related)) return;
       arriving = { element: origin, from: releaseWithheld(origin) };
     }
     event.stopImmediatePropagation();
@@ -201,32 +231,22 @@ export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shiel
     dispatch(origin, copyOf(event, { composed: true, relatedTarget: from }));
   };
 
-  const shield: Shield = {
-    picking: false,
-    get installed() {
-      return controller !== null;
+  const listen = (types: readonly string[], handler: (event: Event) => void) => {
+    for (const type of types) {
+      view.addEventListener(type, (event) => { if (!own.has(event)) handler(event); }, { capture: true, passive: false });
+    }
+  };
+  listen(POINTER_TYPES, onPointer);
+  listen(KEY_TYPES, onKey);
+  listen(INPUT_TYPES, onInput);
+  listen(FOCUS_TYPES, onFocus);
+
+  return {
+    attach(client) {
+      clients.add(client);
+      return () => { clients.delete(client); };
     },
-    install() {
-      closing = false;
-      if (controller) return;
-      controller = new AbortController();
-      const view = host.ownerDocument.defaultView!;
-      const options = { capture: true, passive: false, signal: controller.signal };
-      const listen = (types: readonly string[], handler: (event: Event) => void) => {
-        for (const type of types) view.addEventListener(type, (event) => { if (!own.has(event)) handler(event); }, options);
-      };
-      listen(POINTER_TYPES, onPointer);
-      listen(KEY_TYPES, onKey);
-      listen(INPUT_TYPES, onInput);
-      listen(FOCUS_TYPES, onFocus);
-    },
-    uninstall() {
-      shield.picking = false;
-      if (swallowed.size) closing = true;
-      else stop();
-    },
-    returnFocus() {
-      const doc = host.ownerDocument;
+    returnFocus(host) {
       if (withheld?.isConnected && withheld instanceof HTMLElement) {
         withheld.focus({ preventScroll: true });
         return;
@@ -234,8 +254,14 @@ export function createShield(host: HTMLElement, handlers: ShieldHandlers): Shiel
       withheld = null;
       const focused = host.shadowRoot?.activeElement;
       if (focused instanceof HTMLElement) focused.blur();
-      else if (doc.activeElement === host) host.blur();
     },
   };
-  return shield;
 }
+
+/** The shield of `view`, added on first use. */
+export function shieldOf(view: Window): Shield {
+  const slot = view as unknown as Record<symbol, Shield | undefined>;
+  return (slot[KEY] ??= createShield(view));
+}
+
+if (typeof window !== 'undefined') shieldOf(window);

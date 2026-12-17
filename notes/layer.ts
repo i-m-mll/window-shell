@@ -1,24 +1,32 @@
 import { fingerprint, resolve } from './fingerprint';
-import { createShield } from './shield';
+import { shieldOf } from './shield';
 import { css } from './style';
 import { keepOnTop } from './topLayer';
 import type { Fingerprint, Note, NoteId, NotesPorts } from './types';
 
 /**
- * The notes layer: a launcher over the page that turns on picking, a highlight on the element under the pointer, a box
- * for a note's text at its element, and a numbered pin on the element of each note not yet sent.
+ * The notes layer: a rail of controls at the host's launcher, a highlight on the element under the pointer, a box for a
+ * note's text at its element, and a numbered pin on the element of each note not yet sent that was made on the page now
+ * shown.
  *
- * Inactive, the layer shows only its launcher and listens only on it. Active, it hit-tests the pointer once a frame,
- * places pins again only when the page's layout may have changed, and keeps every press, key and focus change it
- * takes from the page (see `shield.ts`).
+ * Inactive, the layer draws and runs nothing; the shield checks each press against the launchers the host named.
+ * Active, it hit-tests the pointer once a frame and places pins again only on a scroll in any container, a resize, a
+ * mutation, or the end of a transition or animation. The shield keeps every press, key and focus change it takes from
+ * the page (see `shield.ts`).
  */
 
 export type NotesLayer = {
   readonly active: boolean;
   activate(): void;
   deactivate(): void;
-  /** Shows or hides the launcher; hiding it deactivates the layer. */
-  setLauncherShown(shown: boolean): void;
+  toggle(): void;
+  /** Calls `listener` with the active state each time it changes, until the returned function is called. */
+  follow(listener: (active: boolean) => void): () => void;
+  /**
+   * Names `element`, the host's button, as a launcher: a press on it toggles the layer and is kept from the rest of the
+   * page, and the rail is drawn at it. Returns the function that unnames it.
+   */
+  launcher(element: Element): () => void;
   unmount(): void;
 };
 
@@ -26,8 +34,8 @@ const HOST_TAG = 'window-shell-notes';
 const GAP = 8;
 const EDGE = 8;
 
-const PENCIL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 const ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
 type Anchor = {
   readonly element: Element;
@@ -72,6 +80,8 @@ function place(node: HTMLElement, x: number, y: number): void {
   node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
+
 export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLayer {
   const view = doc.defaultView!;
   const { labels } = ports;
@@ -86,6 +96,14 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     node.className = className;
     return node;
   };
+  const button = (className: string, label: string, icon: string): HTMLButtonElement => {
+    const node = element('button', className);
+    node.type = 'button';
+    node.setAttribute('aria-label', label);
+    node.title = label;
+    node.innerHTML = icon;
+    return node;
+  };
   const highlight = element('div', 'highlight');
   highlight.hidden = true;
   const pins = element('div', 'pins');
@@ -98,28 +116,23 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   field.rows = 1;
   field.setAttribute('aria-label', labels.note);
   field.placeholder = labels.note;
-  const save = element('button', 'save');
-  save.type = 'button';
-  save.setAttribute('aria-label', labels.save);
-  save.title = labels.save;
-  save.innerHTML = ARROW_UP;
+  const save = button('save', labels.save, ARROW_UP);
   const failure = element('p', 'failure');
   failure.setAttribute('role', 'alert');
   failure.hidden = true;
   failure.textContent = labels.saveFailed;
   row.append(field, save);
   box.append(row, failure);
-  const launcher = element('button', 'launcher');
-  launcher.type = 'button';
-  launcher.setAttribute('aria-label', labels.launcher);
-  launcher.setAttribute('aria-pressed', 'false');
-  launcher.title = labels.launcher;
-  launcher.innerHTML = PENCIL;
-  pins.hidden = true;
-  root.append(highlight, pins, box, launcher);
+  const rail = element('div', 'rail');
+  rail.setAttribute('role', 'toolbar');
+  const close = button('close', labels.close, CROSS);
+  rail.append(close);
+  root.append(highlight, pins, box, rail);
 
+  const launchers = new Set<Element>();
+  const followers = new Set<(active: boolean) => void>();
+  let pressed: Element | null = null;
   let active = false;
-  let overLauncher = false;
   let notes: readonly Note[] = [];
   const anchors = new Map<NoteId, Anchor | null>();
   const pinOf = new Map<NoteId, HTMLButtonElement>();
@@ -128,35 +141,45 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   let pointer: { x: number; y: number } | null = null;
   let hoverFrame = 0;
   let layoutFrame = 0;
-  let stopFollowing: (() => void) | null = null;
-  let session: AbortController | null = null;
-  let mutations: MutationObserver | null = null;
-  let resizes: ResizeObserver | null = null;
+  let session: { controller: AbortController; mutations: MutationObserver; resizes: ResizeObserver; stop: () => void } | null = null;
 
-  const shield = createShield(host, { pick: (event) => pick(event.clientX, event.clientY), escape: () => deactivate() });
-  const stopTop = keepOnTop(host);
+  const shield = shieldOf(view);
+  const detach = shield.attach({
+    host: () => (active ? host : null),
+    launchers,
+    picking: () => active,
+    pick: (event) => pick(event.clientX, event.clientY),
+    escape: () => deactivate(),
+    toggle: (launcher) => {
+      pressed = launcher;
+      toggle();
+    },
+  });
 
-  const inLayer = (node: Element) => node === host || host.contains(node);
+  const inLayer = (node: Element) => node === host;
 
   const hitTest = (x: number, y: number): Element | null => {
     const hit = doc.elementFromPoint(x, y);
     return hit && !inLayer(hit) && hit !== doc.documentElement && hit !== doc.body ? hit : null;
   };
 
-  const anchorOf = (id: NoteId): Anchor | null => anchors.get(id) ?? null;
-
   const anchorElement = (target: Element): Anchor => {
-    const anchor = { element: target, clips: clipsOf(target) };
-    resizes?.observe(target);
-    return anchor;
+    session?.resizes.observe(target);
+    return { element: target, clips: clipsOf(target) };
   };
 
-  /** Finds again the element of each note whose element is unknown or gone. */
-  const resolveAnchors = () => {
-    for (const note of notes) {
+  /** The notes made on the page now shown. */
+  const shown = (): readonly Note[] => {
+    const page = ports.page();
+    return notes.filter((note) => note.page === page);
+  };
+
+  /** Finds again the element of each shown note whose element is unknown or gone. */
+  const resolveAnchors = (current: readonly Note[]) => {
+    for (const note of current) {
       const anchor = anchors.get(note.id);
       if (anchor?.element.isConnected) continue;
-      if (anchor) resizes?.unobserve(anchor.element);
+      if (anchor) session?.resizes.unobserve(anchor.element);
       const found = resolve(note.target, doc, inLayer);
       anchors.set(note.id, found ? anchorElement(found) : null);
     }
@@ -164,39 +187,54 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
 
   const placeBox = () => {
     if (!open) return;
-    const anchor = open.kind === 'new' ? { element: open.element, clips: [] } : anchorOf(open.id);
-    const rect = anchor && anchor.element.isConnected ? anchor.element.getBoundingClientRect() : null;
+    const anchor = open.kind === 'new' ? open.element : anchors.get(open.id)?.element;
+    const rect = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
     const width = box.offsetWidth;
     const height = box.offsetHeight;
     const left = rect ? rect.left : (view.innerWidth - width) / 2;
     const below = rect ? rect.bottom + GAP : (view.innerHeight - height) / 2;
     const top = rect && below + height > view.innerHeight - EDGE ? rect.top - GAP - height : below;
-    place(box,
-      Math.max(EDGE, Math.min(left, view.innerWidth - width - EDGE)),
-      Math.max(EDGE, Math.min(top, view.innerHeight - height - EDGE)));
+    place(box, clamp(left, EDGE, view.innerWidth - width - EDGE), clamp(top, EDGE, view.innerHeight - height - EDGE));
+  };
+
+  /** The launcher the rail is drawn at: the one last pressed, else the first one shown. */
+  const railLauncher = (): Element | null => {
+    if (pressed?.isConnected && launchers.has(pressed)) return pressed;
+    for (const launcher of launchers) if (launcher.isConnected && launcher.getClientRects().length) return launcher;
+    return null;
+  };
+
+  /**
+   * Draws the rail beside its launcher, away from the window edge the launcher is nearest: below a launcher in a title
+   * bar, above one in a bottom bar, beside one in a side bar.
+   */
+  const placeRail = () => {
+    const launcher = railLauncher();
+    const at = launcher?.getBoundingClientRect() ?? new DOMRect(view.innerWidth - EDGE, view.innerHeight - EDGE, 0, 0);
+    const room = { below: at.top, above: view.innerHeight - at.bottom, after: at.left, before: view.innerWidth - at.right };
+    const side = (Object.keys(room) as (keyof typeof room)[]).reduce((best, next) => (room[next] < room[best] ? next : best));
+    rail.dataset.axis = side === 'above' || side === 'below' ? 'row' : 'column';
+    const width = rail.offsetWidth;
+    const height = rail.offsetHeight;
+    const x = side === 'before' ? at.left - GAP - width : side === 'after' ? at.right + GAP : at.left;
+    const y = side === 'above' ? at.top - GAP - height : side === 'below' ? at.bottom + GAP : at.top;
+    place(rail, clamp(x, EDGE, view.innerWidth - width - EDGE), clamp(y, EDGE, view.innerHeight - height - EDGE));
   };
 
   const placePins = () => {
-    for (const note of notes) {
-      const pin = pinOf.get(note.id)!;
-      const anchor = anchorOf(note.id);
+    const current = shown();
+    resolveAnchors(current);
+    const visible = new Set<NoteId>();
+    for (const note of current) {
+      const anchor = anchors.get(note.id);
       const rect = anchor ? visibleRect(anchor, view) : null;
-      pin.hidden = rect === null;
-      if (rect) place(pin, rect.right, rect.top);
+      if (!rect) continue;
+      const pin = pinOf.get(note.id)!;
+      place(pin, rect.right, rect.top);
       pin.setAttribute('aria-current', String(open?.kind === 'edit' && open.id === note.id));
+      visible.add(note.id);
     }
-  };
-
-  const layout = () => {
-    layoutFrame = 0;
-    if (!active) return;
-    resolveAnchors();
-    placePins();
-    placeBox();
-    hover();
-  };
-  const scheduleLayout = () => {
-    if (active && !layoutFrame) layoutFrame = view.requestAnimationFrame(layout);
+    for (const [id, pin] of pinOf) pin.hidden = !visible.has(id);
   };
 
   const hover = () => {
@@ -210,6 +248,19 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     place(highlight, rect.left, rect.top);
   };
 
+  const layout = () => {
+    layoutFrame = 0;
+    if (!active) return;
+    placePins();
+    placeBox();
+    placeRail();
+    hover();
+  };
+  const scheduleLayout = () => {
+    if (active && !layoutFrame) layoutFrame = view.requestAnimationFrame(layout);
+  };
+
+  /** Numbers each note by its place among all the notes not yet sent. */
   const renderPins = () => {
     const ids = new Set(notes.map((note) => note.id));
     for (const [id, pin] of pinOf) {
@@ -217,7 +268,7 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
       pin.remove();
       pinOf.delete(id);
       const anchor = anchors.get(id);
-      if (anchor) resizes?.unobserve(anchor.element);
+      if (anchor) session?.resizes.unobserve(anchor.element);
       anchors.delete(id);
     }
     notes.forEach((note, index) => {
@@ -239,7 +290,6 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
   const receive = (next: readonly Note[]) => {
     notes = next;
     renderPins();
-    resolveAnchors();
     placePins();
   };
 
@@ -262,14 +312,13 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     open = null;
     saving = false;
     box.hidden = true;
-    shield.returnFocus();
+    shield.returnFocus(host);
     placePins();
   };
 
   const pick = (x: number, y: number) => {
     const target = hitTest(x, y);
-    if (!target) return;
-    showBox({ kind: 'new', element: target, target: fingerprint(target) }, '');
+    if (target) showBox({ kind: 'new', element: target, target: fingerprint(target) }, '');
   };
 
   const openEdit = (id: NoteId) => {
@@ -287,7 +336,7 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     failure.hidden = true;
     const result = current.kind === 'new'
       ? await ports.notes.create({
-        text, target: current.target, context: ports.describe?.(current.element) ?? {},
+        page: ports.page(), text, target: current.target, context: ports.describe?.(current.element) ?? {},
       })
       : await ports.notes.edit(current.id, text);
     if (open !== current) return;
@@ -296,7 +345,6 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
         anchors.set(result.value.id, anchorElement(current.element));
       }
       closeBox();
-      placePins();
       return;
     }
     saving = false;
@@ -318,73 +366,77 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     }
   });
   save.addEventListener('click', () => void commit());
+  close.addEventListener('click', () => deactivate());
   /** A press on the layer takes no focus, except in the note's field. */
   root.addEventListener('mousedown', (event) => {
     if (event.target !== field) event.preventDefault();
   });
-  launcher.addEventListener('click', () => (active ? deactivate() : activate()));
-  launcher.addEventListener('pointerenter', () => {
-    overLauncher = true;
-    shield.install();
-  });
-  launcher.addEventListener('pointerleave', () => {
-    overLauncher = false;
-    if (!active) shield.uninstall();
-  });
+
+  const announce = () => followers.forEach((listener) => listener(active));
 
   function activate() {
-    if (active || launcher.hidden) return;
+    if (active) return;
     active = true;
-    launcher.setAttribute('aria-pressed', 'true');
-    shield.install();
-    shield.picking = true;
-    pins.hidden = false;
-    session = new AbortController();
-    const options = { passive: true, signal: session.signal };
+    const controller = new AbortController();
+    const options = { passive: true, signal: controller.signal };
     view.addEventListener('pointermove', (event) => {
       pointer = { x: event.clientX, y: event.clientY };
       if (!hoverFrame) hoverFrame = view.requestAnimationFrame(hover);
     }, options);
-    doc.addEventListener('scroll', scheduleLayout, { ...options, capture: true });
+    for (const type of ['scroll', 'transitionend', 'transitioncancel', 'animationend']) {
+      doc.addEventListener(type, scheduleLayout, { ...options, capture: true });
+    }
     view.addEventListener('resize', scheduleLayout, options);
-    mutations = new MutationObserver(scheduleLayout);
+    const mutations = new MutationObserver(scheduleLayout);
     mutations.observe(doc.body, { subtree: true, childList: true, attributes: true, characterData: true });
-    resizes = new ResizeObserver(scheduleLayout);
+    const resizes = new ResizeObserver(scheduleLayout);
     resizes.observe(doc.documentElement);
     let followed = false;
-    stopFollowing = ports.notes.follow((next) => {
+    const stopFollowing = ports.notes.follow((next) => {
       followed = true;
       receive(next);
     });
-    const listing = session.signal;
+    const stopTop = keepOnTop(host);
+    session = {
+      controller, mutations, resizes,
+      stop: () => {
+        stopFollowing();
+        stopTop();
+      },
+    };
+    for (const launcher of launchers) resizes.observe(launcher);
+    placeRail();
     void ports.notes.list().then((result) => {
-      if (result.ok && !followed && !listing.aborted) receive(result.value);
+      if (result.ok && !followed && !controller.signal.aborted) receive(result.value);
     });
+    announce();
   }
 
   function deactivate() {
     if (!active) return;
     closeBox();
     active = false;
-    launcher.setAttribute('aria-pressed', 'false');
-    if (overLauncher) shield.picking = false;
-    else shield.uninstall();
-    session?.abort();
-    session = null;
-    mutations?.disconnect();
-    mutations = null;
-    resizes?.disconnect();
-    resizes = null;
-    stopFollowing?.();
-    stopFollowing = null;
+    if (session) {
+      session.controller.abort();
+      session.mutations.disconnect();
+      session.resizes.disconnect();
+      session.stop();
+      session = null;
+    }
     view.cancelAnimationFrame(hoverFrame);
     view.cancelAnimationFrame(layoutFrame);
     hoverFrame = 0;
     layoutFrame = 0;
     pointer = null;
+    pressed = null;
     highlight.hidden = true;
-    pins.hidden = true;
     anchors.clear();
+    announce();
+  }
+
+  function toggle() {
+    if (active) deactivate();
+    else activate();
   }
 
   return {
@@ -393,18 +445,27 @@ export function mountNotes(ports: NotesPorts, doc: Document = document): NotesLa
     },
     activate,
     deactivate,
-    setLauncherShown(shown) {
-      if (!shown) deactivate();
-      launcher.hidden = !shown;
-      if (!shown) {
-        overLauncher = false;
-        shield.uninstall();
-      }
+    toggle,
+    follow(listener) {
+      followers.add(listener);
+      return () => { followers.delete(listener); };
+    },
+    launcher(target) {
+      launchers.add(target);
+      session?.resizes.observe(target);
+      scheduleLayout();
+      return () => {
+        launchers.delete(target);
+        session?.resizes.unobserve(target);
+        if (pressed === target) pressed = null;
+        scheduleLayout();
+      };
     },
     unmount() {
       deactivate();
-      shield.uninstall();
-      stopTop();
+      detach();
+      followers.clear();
+      launchers.clear();
     },
   };
 }
