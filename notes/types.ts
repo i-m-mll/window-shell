@@ -8,7 +8,7 @@ export * from './note';
  * The version of this contract. A page that declares host ports for a layer it did not bundle names it, and a layer
  * uses them only when it is its own (see `host.ts`). It changes whenever a port's type changes.
  */
-export const NOTES_CONTRACT_VERSION = 1;
+export const NOTES_CONTRACT_VERSION = 2;
 
 /**
  * Why a port did not do what was asked: it could not be reached; it refused, with the host's own word for why when it
@@ -44,7 +44,8 @@ export type Destination = { readonly id: DestinationId; readonly label: string }
 /** What Send offers and what sending does. Notes sent leave the `notes` port's list. */
 export type SendPort = {
   destinations(): Promise<Result<readonly Destination[], PortError>>;
-  send(destination: DestinationId, notes: readonly NoteId[]): Promise<Result<void, PortError>>;
+  /** Sends what it can of `notes` and answers the ids it sent; a note it did not send keeps its pin. */
+  send(destination: DestinationId, notes: readonly NoteId[]): Promise<Result<readonly NoteId[], PortError>>;
 };
 
 /** A region of the viewport, in CSS pixels. */

@@ -6,7 +6,7 @@ import { fault, storageNotes } from './port';
 
 /**
  * The demo page as a host: the shield first, then the page, then the layer, loaded later. Query parameters give the
- * layer more ports: `send` a Send port with two destinations, `capture` a picture port; `retry` sets the store's retry
+ * layer more ports: `send` a Send port with two destinations (which sends only `window.sendOnly` when that is set), `capture` a picture port; `retry` sets the store's retry
  * delay, in milliseconds, for every failure. With `declare`, the page
  * declares its launcher and picture port under the host declaration, at the contract's version or at `version`, and
  * the layer, as one the page did not bundle, takes them from there.
@@ -21,6 +21,8 @@ declare global {
     layer: import('../layer').NotesLayer;
     captures: Region[];
     sent: { destination: string; notes: readonly string[] }[];
+    /** When set, Send sends only these of the notes it is given. */
+    sendOnly?: readonly string[];
     declared: string;
   }
 }
@@ -55,8 +57,9 @@ const send: SendPort = {
     window.sent.push({ destination, notes });
     const failed = fault('send');
     if (failed) return failed;
-    window.notes.remove(notes);
-    return { ok: true, value: undefined };
+    const sent = window.sendOnly ? notes.filter((id) => window.sendOnly!.includes(id)) : notes;
+    window.notes.remove(sent);
+    return { ok: true, value: sent };
   },
 };
 

@@ -599,7 +599,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
     const ids = store.notes().map(({ note }) => note.id);
     const result = ids.length ? await send.send(destination.id, ids) : null;
     sendBusy = false;
-    if (result?.ok) store.sent(ids);
+    if (result?.ok) store.sent(result.value);
     showSendFailure(result && !result.ok ? result.error : null);
     renderList();
   };

@@ -172,6 +172,23 @@ for (const [name, engine] of engines) {
       await context.close();
     }, 30_000);
 
+    test('a note Send did not send keeps its pin', async () => {
+      await fresh();
+      const page = await open('?send');
+      await activate(page);
+      await noteOn(page, '#node', 'one');
+      await noteOn(page, '#card', 'two');
+      const [first, second] = (await stored(page)).map((note) => note.id);
+      await page.evaluate((id) => { window.sendOnly = [id]; }, second);
+      await sendControl(page).click();
+      await destination(page, 'Inbox').click();
+      await page.waitForFunction(() => window.sent.length === 1);
+      await page.waitForFunction(() => document.querySelector('window-shell-notes')?.shadowRoot?.querySelectorAll('.pin:not([hidden])').length === 1);
+      expect((await stored(page)).map((note) => note.id)).toEqual([first]);
+      expect(await pinIsOn(page, 1, '#node')).toBe(true);
+      await context.close();
+    }, 30_000);
+
     test('Send lists the destinations and sends the unsent notes once; a refusal keeps them and is stated on Send', async () => {
       await fresh();
       const without = await open();
