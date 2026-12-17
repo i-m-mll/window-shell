@@ -105,6 +105,23 @@ function place(node: HTMLElement, x: number, y: number): void {
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(value, high));
 
+/** Sets `node`'s text, keeping its text node when the text is unchanged: a node replaced during a press loses its click. */
+function setText(node: Node, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+/**
+ * Makes `nodes` the children of `parent`, in order, moving only those out of place: a node moved during a press loses
+ * the press's click.
+ */
+function arrange(parent: Element, nodes: readonly Element[]): void {
+  nodes.forEach((node, index) => {
+    const at = parent.children[index];
+    if (at !== node) parent.insertBefore(node, at ?? null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild!.remove();
+}
+
 const refusalLabel = (error: PortError | null, fallback: string): string =>
   error?.reason === 'refused' && error.label ? error.label : fallback;
 
@@ -187,6 +204,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   let notes: readonly StoreNote[] = [];
   const anchors = new Map<NoteId, Anchor | null>();
   const pinOf = new Map<NoteId, HTMLButtonElement>();
+  const rowOf = new Map<NoteId, { item: HTMLElement; number: HTMLElement; text: HTMLElement; mark: HTMLElement | null }>();
   let open: Box | null = null;
   let previewUrl: string | null = null;
   let railSide: Side = 'above';
@@ -351,15 +369,14 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   /** Numbers each note by its place among all the notes not yet sent. */
   const renderPins = () => {
     const ids = new Set(notes.map(({ note }) => note.id));
-    for (const [id, pin] of pinOf) {
+    for (const id of pinOf.keys()) {
       if (ids.has(id)) continue;
-      pin.remove();
       pinOf.delete(id);
       const anchor = anchors.get(id);
       if (anchor) session?.resizes.unobserve(anchor.element);
       anchors.delete(id);
     }
-    notes.forEach(({ note, unsaved }, index) => {
+    arrange(pins, notes.map(({ note, unsaved }, index) => {
       let pin = pinOf.get(note.id);
       if (!pin) {
         pin = element('button', 'pin');
@@ -368,7 +385,7 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
         pin.addEventListener('click', () => openEdit(note.id));
         pinOf.set(note.id, pin);
       }
-      pin.textContent = String(index + 1);
+      setText(pin, String(index + 1));
       pin.setAttribute('aria-label', labels.pin(index + 1));
       if (unsaved) {
         pin.dataset.unsaved = '';
@@ -377,8 +394,8 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
         delete pin.dataset.unsaved;
         pin.removeAttribute('title');
       }
-      pins.append(pin);
-    });
+      return pin;
+    }));
     if (open?.kind === 'edit' && !ids.has(open.id)) closeBox();
   };
 
@@ -386,27 +403,36 @@ export function mountNotes(ports: NotesPorts, options: NotesOptions = {}): Notes
   const renderList = () => {
     if (sendControl) sendControl.disabled = sendBusy || notes.length === 0;
     if (panel.hidden) return;
-    panel.replaceChildren(...notes.map(({ note, unsaved }, index) => {
-      const item = element('div', 'item');
-      item.setAttribute('role', 'listitem');
-      item.dataset.note = note.id;
-      const choose = element('button', 'choose');
-      choose.type = 'button';
-      const number = element('span', 'number');
-      number.textContent = String(index + 1);
-      const text = element('span', 'text');
-      text.textContent = note.text;
-      choose.append(number, text);
-      choose.addEventListener('click', () => chooseNote(note.id));
-      const remove = button('delete', labels.delete, TRASH);
-      remove.addEventListener('click', () => store.delete(note.id));
-      item.append(choose, remove);
-      if (unsaved) {
-        const mark = element('span', 'unsaved');
-        mark.textContent = refusalLabel(unsaved, labels.pending);
-        item.append(mark);
+    const ids = new Set(notes.map(({ note }) => note.id));
+    for (const id of rowOf.keys()) if (!ids.has(id)) rowOf.delete(id);
+    arrange(panel, notes.map(({ note, unsaved }, index) => {
+      let row = rowOf.get(note.id);
+      if (!row) {
+        const item = element('div', 'item');
+        item.setAttribute('role', 'listitem');
+        item.dataset.note = note.id;
+        const choose = element('button', 'choose');
+        choose.type = 'button';
+        const number = element('span', 'number');
+        const text = element('span', 'text');
+        choose.append(number, text);
+        choose.addEventListener('click', () => chooseNote(note.id));
+        const remove = button('delete', labels.delete, TRASH);
+        remove.addEventListener('click', () => store.delete(note.id));
+        item.append(choose, remove);
+        row = { item, number, text, mark: null };
+        rowOf.set(note.id, row);
       }
-      return item;
+      setText(row.number, String(index + 1));
+      setText(row.text, note.text);
+      if (unsaved) {
+        row.mark ??= row.item.appendChild(element('span', 'unsaved'));
+        setText(row.mark, refusalLabel(unsaved, labels.pending));
+      } else {
+        row.mark?.remove();
+        row.mark = null;
+      }
+      return row.item;
     }));
     placeOutward(panel);
   };

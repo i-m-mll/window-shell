@@ -261,6 +261,28 @@ for (const [name, engine] of engines) {
       await close();
     }, 30_000);
 
+    test('a pin or a list row pressed while the notes are read again still opens its note', async () => {
+      await open();
+      await activate(page);
+      await noteOn(page, '#node', 'on node');
+      /** Presses `target`, has the host send the notes again while the button is down, then releases it. */
+      const pressAcrossRead = async (target: ReturnType<typeof pin>) => {
+        const at = (await target.boundingBox())!;
+        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+        await page.mouse.down();
+        await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'demo-notes' })));
+        await frames(page, 2);
+        await page.mouse.up();
+      };
+      await pressAcrossRead(pin(page, 1));
+      await fieldHolds(page, 'on node');
+      await field(page).press('Escape');
+      await page.click(`${LAYER} .list-control`);
+      await pressAcrossRead(page.locator(`${LAYER} .panel .choose`, { hasText: 'on node' }));
+      await fieldHolds(page, 'on node');
+      await close();
+    }, 30_000);
+
     test('a note\'s pin shows only on the page it was made on', async () => {
       await open();
       await activate(page);
