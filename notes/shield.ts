@@ -6,10 +6,12 @@
  *
  * An event that belongs to a layer is delivered inside that layer and nowhere else, so using the layer is never seen by
  * the page as a press outside, a loss of focus or a key press, and the page's open menus, popovers and comboboxes stay
- * as they are. A primary press on a launcher the host named toggles its layer and is kept from the page; a press of any
- * other button on it reaches the page, so the host can give its launcher a context menu. While a layer picks, a
- * press on the page is the layer's too: the page sees none of it and the element's own action does not run. Pointer
- * movement and the wheel always reach the page.
+ * as they are. A primary press inside the rectangle of a launcher the host named toggles its layer and is kept from the
+ * page when it lands on the launcher or on a surface that covers it, such as a menu's backdrop or a modal dialog's box;
+ * a control drawn over the launcher's place keeps its press. The decision is made at the press's first event and the
+ * whole press follows it. A press of any other button on a launcher reaches the page, so the host can give its
+ * launcher a context menu. While a layer picks, a press on the page is the layer's too: the page sees none of it and
+ * the element's own action does not run. Pointer movement and the wheel always reach the page.
  *
  * Each shielded event is stopped before any page listener runs, and a non-composed copy is dispatched on its innermost
  * target, which runs the layer's own handlers and stops at its shadow root; the original still performs the default
@@ -31,6 +33,13 @@ const INPUT_TYPES = [
 ] as const;
 const FOCUS_TYPES = ['focus', 'focusin', 'blur', 'focusout'] as const;
 
+/** What a press over a launcher's place may land on and keep: a control drawn there, rather than a surface covering it. */
+const CONTROL = [
+  'button', 'a[href]', 'input', 'select', 'textarea', 'summary', '[contenteditable]:not([contenteditable=false])',
+  ...['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'option', 'menuitem', 'menuitemcheckbox', 'menuitemradio',
+    'slider', 'spinbutton', 'textbox', 'combobox', 'searchbox', 'treeitem', 'gridcell'].map((role) => `[role=${role}]`),
+].join(', ');
+
 /** The window's shield, shared by every copy of this module that loads into it. */
 const KEY = Symbol.for('window-shell.notes.shield/1');
 
@@ -49,6 +58,8 @@ export type ShieldClient = {
   /** A click on `launcher`, one of the launchers; the page saw none of the press. */
   readonly toggle: (launcher: Element) => void;
 };
+
+type Launched = { readonly client: ShieldClient; readonly launcher: Element };
 
 export type Shield = {
   /** Shields `client` until the returned function is called. */
@@ -78,6 +89,8 @@ function createShield(view: Window): Shield {
   let arriving: { element: Element; from: Element | null } | null = null;
   /** Keys whose press a layer took, whose repeat and release the page must not see either. */
   const swallowed = new Set<string>();
+  /** The press in progress, from its `pointerdown`: the launcher it is for, and whether it is of the primary button. */
+  let press: { launched: Launched | null; primary: boolean } | null = null;
 
   const layerOf = (node: EventTarget | null | undefined): ShieldClient | null => {
     if (!clients.size) return null;
@@ -89,11 +102,29 @@ function createShield(view: Window): Shield {
     return null;
   };
 
-  const launcherOf = (event: Event): { client: ShieldClient; launcher: Element } | null => {
+  /** The launcher on the event path `path`. */
+  const launcherOn = (path: readonly EventTarget[]): Launched | null => {
     for (const client of clients) {
       if (!client.launchers.size) continue;
-      for (const node of event.composedPath()) {
+      for (const node of path) {
         if (node instanceof Element && client.launchers.has(node)) return { client, launcher: node };
+      }
+    }
+    return null;
+  };
+
+  /** The launcher a press at `event`'s point is for: the one it landed on, or one it is inside while landing on a cover. */
+  const launcherAt = (event: MouseEvent): Launched | null => {
+    const path = event.composedPath();
+    const on = launcherOn(path);
+    if (on) return on;
+    if (path.some((node) => node instanceof Element && node.matches(CONTROL))) return null;
+    for (const client of clients) {
+      for (const launcher of client.launchers) {
+        const rect = launcher.getBoundingClientRect();
+        if (event.clientX >= rect.left && event.clientX < rect.right && event.clientY >= rect.top && event.clientY < rect.bottom) {
+          return { client, launcher };
+        }
       }
     }
     return null;
@@ -141,6 +172,7 @@ function createShield(view: Window): Shield {
     const origin = event.composedPath()[0];
     if (layerOf(origin)) {
       event.stopImmediatePropagation();
+      if (event.type === 'pointerdown') press = null;
       if (event.type !== 'click') {
         deliver(event, origin);
         return;
@@ -152,11 +184,19 @@ function createShield(view: Window): Shield {
       setTimeout(() => dispatch(origin, copy));
       return;
     }
-    const launched = launcherOf(event);
+    if (event.type === 'pointerdown' && event.isTrusted) {
+      press = primary(event)
+        ? { launched: launcherAt(event as PointerEvent), primary: true }
+        : { launched: launcherOn(event.composedPath()), primary: false };
+    }
+    // A click from the keyboard, or an event the page dispatched, is a press of its own on what it targets.
+    const alone = !event.isTrusted || (event.type === 'click' && (event as MouseEvent).detail === 0);
+    const current = alone || !press ? { launched: launcherOn(event.composedPath()), primary: primary(event) } : press;
+    const launched = current.launched;
     if (launched) {
-      if (!primary(event)) return;
+      if (!current.primary) return;
       take(event);
-      if (event.type === 'click' && (event as MouseEvent).button === 0) launched.client.toggle(launched.launcher);
+      if (event.type === 'click') launched.client.toggle(launched.launcher);
       return;
     }
     const picking = picker();

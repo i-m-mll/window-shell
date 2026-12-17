@@ -103,6 +103,47 @@ for (const [name, engine] of engines) {
       await close();
     }, 30_000);
 
+    test('a press at the launcher through a menu backdrop or a modal dialog toggles the layer; a dialog control over it keeps its press', async () => {
+      await open();
+      const at = (await page.locator(LAUNCHER).boundingBox())!;
+      const pressLauncher = () => page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+      const isActive = () => page.evaluate(() => window.layer.active);
+      const seenSince = (from: number) => page.evaluate((from) => window.pageEvents.slice(from), from);
+
+      await page.click('#modal-menu-button');
+      await page.locator('#modal-menu').waitFor({ state: 'visible' });
+      let before = await pageEvents(page);
+      await pressLauncher();
+      expect(await isActive()).toBe(true);
+      await pressLauncher();
+      expect(await isActive()).toBe(false);
+      expect(await page.locator('#modal-menu').isVisible()).toBe(true);
+      expect(await seenSince(before)).toEqual([]);
+
+      await page.mouse.click(at.x + at.width / 2, 400);
+      await page.locator('#modal-menu').waitFor({ state: 'hidden' });
+
+      await page.evaluate(() => (document.getElementById('cover') as HTMLDialogElement).showModal());
+      before = await pageEvents(page);
+      await pressLauncher();
+      expect(await isActive()).toBe(true);
+      await pressLauncher();
+      expect(await isActive()).toBe(false);
+      expect(await page.evaluate(() => (document.getElementById('cover') as HTMLDialogElement).open)).toBe(true);
+      expect(await seenSince(before)).toEqual([]);
+
+      await page.evaluate((at) => {
+        const button = document.getElementById('cover-button')!;
+        Object.assign(button.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.width}px`, height: `${at.height}px` });
+      }, at);
+      before = await pageEvents(page);
+      await pressLauncher();
+      await frames(page, 2);
+      expect(await seenSince(before)).toContain('click@#cover-button');
+      expect(await isActive()).toBe(false);
+      await close();
+    }, 30_000);
+
     test('annotating an open combobox option keeps its input focused and the list open', async () => {
       await open();
       await page.click('#combo');
@@ -239,9 +280,10 @@ for (const [name, engine] of engines) {
         const calls = { listeners: [] as string[], hits: 0, rects: 0 };
         (window as unknown as { calls: typeof calls }).calls = calls;
         const add = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = function (this: EventTarget, type: string, ...rest: never[]) {
+        EventTarget.prototype.addEventListener = function (this: EventTarget, ...args: Parameters<typeof add>) {
+          const type = args[0];
           if (this === window || this === document) calls.listeners.push(`${this === window ? 'window' : 'document'}:${type}`);
-          return add.call(this, type, ...rest);
+          return add.apply(this, args);
         } as typeof add;
         const hit = Document.prototype.elementFromPoint;
         Document.prototype.elementFromPoint = function (this: Document, x: number, y: number) {
