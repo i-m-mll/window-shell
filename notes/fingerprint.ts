@@ -1,11 +1,10 @@
-import type { Fingerprint } from './types';
+import { FINGERPRINT_TEXT, NOTE_LIMITS, type Fingerprint } from './note';
 
 /**
  * Fingerprints page elements and finds them again after a re-render, following web-remarq: an element is found first
  * by its id, then by its path if the element there still looks like it, then by the best-scoring element of its tag.
  */
 
-const TEXT_LENGTH = 80;
 const STABLE_ATTRIBUTES = [
   'data-testid', 'data-test', 'data-cy', 'data-qa', 'data-id', 'data-key', 'data-value', 'data-command',
   'role', 'name', 'type', 'aria-label', 'title', 'alt', 'href', 'placeholder', 'for',
@@ -17,7 +16,7 @@ const ACCEPT = 6;
 const AT_PATH = 4;
 
 function textOf(element: Element): string {
-  return (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_LENGTH);
+  return (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, FINGERPRINT_TEXT);
 }
 
 function pathOf(element: Element): string {
@@ -44,13 +43,15 @@ export function fingerprint(element: Element): Fingerprint {
   const attributes: Record<string, string> = {};
   for (const name of STABLE_ATTRIBUTES) {
     const value = element.getAttribute(name);
-    if (value !== null) attributes[name] = value;
+    if (value !== null) attributes[name] = value.slice(0, NOTE_LIMITS.attributeValue);
   }
   return {
     tag: element.localName,
-    id: element.id || null,
+    id: element.id.slice(0, NOTE_LIMITS.elementId) || null,
     attributes,
-    classes: [...element.classList].filter((name) => !GENERATED_CLASS.test(name)),
+    classes: [...element.classList]
+      .filter((name) => !GENERATED_CLASS.test(name) && name.length <= NOTE_LIMITS.className)
+      .slice(0, NOTE_LIMITS.classes),
     text: textOf(element),
     path: pathOf(element),
   };

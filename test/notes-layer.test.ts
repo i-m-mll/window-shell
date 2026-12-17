@@ -1,62 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chromium, webkit, type Browser, type BrowserType, type Page } from 'playwright';
-import bare from '../notes/demo/bare.html';
-import demo from '../notes/demo/index.html';
+import type { Browser, Page } from 'playwright';
+import {
+  activate, activeIs, box, engines, field, fieldHolds, frames, highlight, LAUNCHER, LAYER, layerHost, noteOn, noteTexts,
+  pageEvents, pin, pinIsOn, rail, serveDemo,
+} from './notesDemo';
 
 /** The notes layer on the demo page, in real browser engines: what the page sees, and where the pins are. */
 
-let server: ReturnType<typeof Bun.serve>;
-beforeAll(() => {
-  server = Bun.serve({ port: 0, routes: { '/': demo, '/bare': bare }, development: false });
-});
-afterAll(() => server.stop(true));
-
-const LAYER = 'window-shell-notes';
-const LAUNCHER = '#notes-launcher';
-const layerHost = (page: Page) => page.locator(LAYER);
-const rail = (page: Page) => page.locator(`${LAYER} .rail`);
-const highlight = (page: Page) => page.locator(`${LAYER} .highlight`);
-const box = (page: Page) => page.locator(`${LAYER} .box`);
-const field = (page: Page) => page.locator(`${LAYER} textarea`);
-const pin = (page: Page, number: number) => page.locator(`${LAYER} .pin`, { hasText: new RegExp(`^${number}$`) });
-const pageEvents = (page: Page) => page.evaluate(() => window.pageEvents.length);
-const noteTexts = (page: Page) => page.evaluate(() => window.notes.notes.map((note) => note.text));
-const isActive = (page: Page) => page.evaluate(() => window.layer.active);
-/** Waits until the note box is open with `text`; a press on the layer acts in the task after the click. */
-const fieldHolds = (page: Page, text: string) => page.waitForFunction((text) => {
-  const node = document.querySelector('window-shell-notes')?.shadowRoot?.querySelector('textarea');
-  return node?.value === text && node.checkVisibility();
-}, text);
-const activeIs = (page: Page, state: boolean) => page.waitForFunction((state) => window.layer.active === state, state);
-const frames = (page: Page, count: number) => page.evaluate((count) => new Promise<void>((done) => {
-  let left = count;
-  const step = () => (--left <= 0 ? done() : requestAnimationFrame(step));
-  requestAnimationFrame(step);
-}), count);
-
-/** Whether `pin`'s centre is at the top right corner of `element`. */
-async function pinIsOn(page: Page, number: number, selector: string): Promise<boolean> {
-  const target = await page.locator(selector).boundingBox();
-  const marker = await pin(page, number).boundingBox();
-  if (!target || !marker) return false;
-  const x = marker.x + marker.width / 2;
-  const y = marker.y + marker.height / 2;
-  return Math.abs(x - (target.x + target.width)) <= 2 && Math.abs(y - target.y) <= 2;
-}
-
-async function activate(page: Page) {
-  await page.click(LAUNCHER);
-  await activeIs(page, true);
-}
-
-async function noteOn(page: Page, selector: string, text: string) {
-  await page.locator(selector).click();
-  await field(page).fill(text);
-  await field(page).press('Enter');
-  await box(page).waitFor({ state: 'hidden' });
-}
-
-const engines: [string, BrowserType][] = [['chromium', chromium], ['webkit', webkit]];
+const server = serveDemo();
 
 for (const [name, engine] of engines) {
   describe(name, () => {

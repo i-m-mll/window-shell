@@ -15,6 +15,10 @@
       "name": "@window-shell/browser",
       "version": "0.1.0",
     },
+    "notes": {
+      "name": "@window-shell/notes",
+      "version": "0.1.0",
+    },
     "react": {
       "name": "@window-shell/react",
       "version": "0.1.0",
@@ -69,6 +73,8 @@
     "@types/ws": ["@types/ws@8.18.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=="],
 
     "@window-shell/browser": ["@window-shell/browser@workspace:browser"],
+
+    "@window-shell/notes": ["@window-shell/notes@workspace:notes"],
 
     "@window-shell/react": ["@window-shell/react@workspace:react"],
 
