@@ -114,6 +114,12 @@ test('Return runs no looser match than the first row until the person moves to o
   expect(view.highlighted()).toBe('value');
   await view.type('delet');
   await nothing();
+  await act(() => {
+    document.querySelector('[data-value="value"]')!.dispatchEvent(new Event('pointermove', { bubbles: true }));
+  });
+  expect(view.highlighted()).toBe('value');
+  await view.type('dele');
+  await nothing();
   await view.press('ArrowDown');
   await view.enter();
   expect(runs).toEqual(['value']);
